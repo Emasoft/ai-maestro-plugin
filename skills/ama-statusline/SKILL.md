@@ -1,7 +1,7 @@
 ---
 name: ama-statusline
 user-invocable: false
-description: "Read the fleet's 5h/7d rate-limit windows at ZERO API cost via the frozen aimaestro-statusline.sh CLI — the windows arrive free in Claude Code's statusline payload, so get/list hand them back without spending a call on the usage endpoint. Use when checking remaining budget before a batch, finding which session is closest to a cap, or reading the fleet roll-up. Trigger with 'how much rate-limit is left across the fleet', 'which session is nearest its 5h cap', 'read the statusline feed'. Does NOT carry model-scoped weekly windows, severity, or is_active — those stay endpoint-only. Loaded by ai-maestro-plugin"
+description: "Read the fleet's 5h/7d rate-limit windows at ZERO API cost via the frozen aimaestro-statusline.sh CLI — the windows arrive free in Claude Code's statusline payload, so get/list hand them back without spending a call on the usage endpoint. Use when checking remaining budget before a batch, finding which session is closest to a cap, or reading the fleet roll-up. Trigger with 'how much rate-limit is left across the fleet', 'which session is nearest its 5h cap', 'read the statusline feed'. Does NOT carry model-scoped weekly windows, severity, or is_active — those stay endpoint-only. Loaded by ai-maestro-plugin. Keywords: spend_limit, used_usd, limit_usd"
 allowed-tools: "Bash(aimaestro-statusline.sh:*), Bash(aid-auth.sh:*), Bash(jq:*), Read, Grep, Glob"
 metadata:
   author: "Emasoft"
@@ -25,7 +25,11 @@ contract.
 
 ## What is and is NOT in this feed
 
-**In:** the 5h and 7d window readings, per session, plus a fleet roll-up.
+**In:** the 5h and 7d window readings, per session, plus a fleet roll-up. When
+the gateway plan has a spend limit, the payload also carries the free
+`rate_limits.spend_limit` fields — `used_usd`, `limit_usd` and `period` — which
+flow through this feed the same way; they appear only when a spend limit exists,
+so their absence means "no limit configured", not a parse failure.
 
 **Not in — and do not expect them here:** the model-scoped weekly windows,
 `severity`, and `is_active`. Those remain endpoint-only. Reading their absence as
