@@ -181,6 +181,15 @@ jobs:
             echo "::error::Validation failed (exit $exit_code: CRITICAL/MAJOR/MINOR/NIT)"
             exit $exit_code
           fi
+      - name: Native Claude plugin validation
+        # Claude Code 2.1.281-283 (Sept 2026) tightened `claude plugin validate`:
+        # it now checks hook-shell quoting, component paths, un-installable
+        # plugin names and .mcp.json entries — checks CPV does not run, so the
+        # native validator gates every PR here too. --json (2.1.259+) gives
+        # machine-readable output; a non-zero exit fails the job.
+        run: |
+          npm install -g @anthropic-ai/claude-code
+          claude plugin validate --json .
 
   test:
     # NOTE: this is the test MATRIX. Its display name is "Test matrix" so the
