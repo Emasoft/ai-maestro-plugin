@@ -210,7 +210,7 @@ AMP/AID state is written under `~/.agent-messaging/`:
 
 ## Enterprise managed settings
 
-Under the Claude Code managed policy `allowManagedPermissionRulesOnly` (CC 2.1.282+), skill and command manifests no longer pre-approve their own `allowed-tools`, so every tool call prompts. That is expected degraded mode for fleet administrators, not a plugin bug — this plugin relies on skill-level `allowed-tools` in 20 of its 29 skills.
+Under the Claude Code managed policy `allowManagedPermissionRulesOnly` (CC 2.1.282+), skill and command manifests no longer pre-approve their own `allowed-tools`, so every tool call prompts. That is expected degraded mode for fleet administrators, not a plugin bug — every one of this plugin's skills carries a skill-level `allowed-tools` pre-approval.
 
 ## License
 
