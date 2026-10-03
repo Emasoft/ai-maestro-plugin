@@ -21,7 +21,7 @@ The eval suite (evals/, committed e8c195c) runs cases inside a SANDBOX cwd (/pri
 
 The first full-suite proof run (2026-10-03, all 4 cases 1.00 in BOTH ablation arms, ~$0.62) lives in evals/results/ — result dirs are timestamped aggregate-result.json files; `partial: False` means the run completed. The ablation delta 0.00 on every case means the plugin arm adds nothing measurable — the suite proves DOC correctness, not plugin behavior; that is by design for now.
 
-Open CI debt (2026-10-03, task #1 pending): wire evals into .github/workflows/ci.yml — the gate MUST assert the case count from aggregate-result.json, never bare exit 0. Exit semantics: demonstrated unpiped 2026-10-03 on CC 2.1.285 that a nonexistent-target misload and a true usage error both EXIT 1; the zero-real-case and failing-case shapes are untested; the gate therefore verifies execution via the case count, which holds regardless of what those probes show (evidence: [^2]). Judge-model sonnet made the green run; the @2 pin decision rides the same commit. [^1] [^2]
+Open CI debt (2026-10-03, task #1 pending): wire evals into .github/workflows/ci.yml — the gate MUST assert the case count parsed from aggregate-result.json, never bare exit 0. Exit semantics: demonstrated unpiped 2026-10-03 on CC 2.1.285 that a nonexistent-target misload and a true usage error both EXIT 1; the zero-real-case and failing-case shapes are untested; the gate therefore verifies execution via the case count, which holds regardless of what those probes show (evidence: [^2]). Judge-model sonnet made the green run; the @2 pin decision rides that commit. [^1] [^2]
 
 ## Superseded
 
