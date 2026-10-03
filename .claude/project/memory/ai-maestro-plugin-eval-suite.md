@@ -14,4 +14,13 @@ metadata:
 
 # ai-maestro-plugin-eval-suite
 
+
+^ATOM-WW1U-8XQ6 [desc: "eval sandbox cwd is EMPTY — prompts must embed every fact; ablation delta 0.00 = no discriminating power; CI gate must assert case count", keywords: sandbox_cwd_empty glob_empty_tree eval_run_timeout_no_assistant_messages prompt_embed_facts_inline no_absolute_paths_in_eval_prompts with-without_ablation_delta_0.00 judge_model_sonnet proof_run_evals_results eval_ci_gate_assert_case_count_not_exit_code timeout_seconds_bump permissionrequest_hook_contract_case statusline-not-applicable_should-not-fire_case, ocd: 2026-10-03, lmd: 2026-10-03]
+
+The eval suite (evals/, committed e8c195c) runs cases inside a SANDBOX cwd (/private/tmp/e-XXXX/home/cwd) containing only a bare git skeleton — the plugin's files are NOT copied in. DO NOT write eval prompts that point at repo-relative paths (skills/ama-statusline/SKILL.md); the agent globbed an empty tree, hit the 300s timeout with zero useful turns, or politely gave up. Every fact the case needs must be EMBEDDED in prompt.md itself; the should-NOT-fire case (`statusline-not-applicable`) and the CI gate floor both follow from this.
+
+The first full-suite proof run (2026-10-03, all 4 cases 1.00 in BOTH ablation arms, ~$0.62) lives in evals/results/ — result dirs are timestamped aggregate-result.json files; `partial: False` means the run completed. The ablation delta 0.00 on every case means the plugin arm adds nothing measurable — the suite proves DOC correctness, not plugin behavior; that is by design for now.
+
+Open CI debt (as of 2026-10-03, task #1 pending): wire evals into .github/workflows/ci.yml — the gate MUST assert the case count parsed from aggregate-result.json, never bare exit 0 (the CLI exits 0 on usage errors and on misloaded suites, so a silent no-op gate passes); judge-model sonnet produced the green run; the @2 pin decision from the CI review rides the same commit.
+
 ## Notes and lessons learned
