@@ -37,6 +37,7 @@ llm_externalizer_output/
 # Agent report artifacts (often contain private paths / excerpts — never commit)
 /reports/
 /reports_dev/
+/evals/results/
 
 # Added by CPV standardize
 *_dev/
