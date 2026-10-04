@@ -1,10 +1,10 @@
 ---
 trdd-id: F8A6A872
 title: Research the Claude Mods deeper-behavior plugin surface
-column: todo
-status: tasked
+column: complete
+status: archived
 created: 2026-10-02T23:04:17+0200
-updated: 2026-10-04T13:40:47+0200
+updated: 2026-10-04T13:59:33+0200
 current-owner: user
 created-by: user
 task-type: spike
@@ -40,3 +40,10 @@ OUTCOME: a research note answering 1-5 and a go/no-go recommendation; if go, the
 ## Approval log
 
 - 2026-10-02T23:04:17+0200 — MANDATE issued by user (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-10-04T13:59:33+0200 — COMPLETE by main-agent@ai-maestro-plugin. spike OUTCOME delivered: research note with verbatim quotes answers Q1-5, read in full; go/no-go = NO-GO for now (needs CC 2.1.287+, fleet on 2.1.285); no follow-up TRDD implied.
+
+## Acceptance
+
+- [x] Research note answering Q1-5 with verbatim source quotes exists (reports/claude-mods-research/20261004_134047+0200-claude-mods-surface-research.md), verified read in full by the main session
+- [x] Go/no-go recorded: NO-GO for now — surface requires CC 2.1.287+ (fleet runs 2.1.285); revisit after fleet is on 2.1.289+
+- [x] No follow-up feature TRDD implied by NO-GO
