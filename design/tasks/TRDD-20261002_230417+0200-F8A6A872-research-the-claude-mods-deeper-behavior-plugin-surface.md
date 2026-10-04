@@ -1,10 +1,10 @@
 ---
 trdd-id: F8A6A872
 title: Research the Claude Mods deeper-behavior plugin surface
-column: backburner
+column: todo
 status: tasked
 created: 2026-10-02T23:04:17+0200
-updated: 2026-10-02T23:37:56+0200
+updated: 2026-10-04T13:40:47+0200
 current-owner: user
 created-by: user
 task-type: spike
