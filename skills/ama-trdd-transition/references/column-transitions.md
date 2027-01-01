@@ -77,7 +77,7 @@ moves below.
 | 7 | `dev` | `testing` | assignee (MEM/INT/AUTO) | assignee signals "code ready for tests" **after the pre-PR gate clears with ORCH** (dialog loop c — no PR/INT notification before ORCH's "go") | bump `updated:`; record commit SHAs in `implementation-commits:` | AMP → ORCH (via COS): "TRDD-<id> code ready; running tests" |
 | 8 | `testing` | `ai_review` | test runner (assignee triggers) | All `test-requirements:` + `audit-requirements:` PASSED | `last-test-result: pass`; `last-test-at:`; bump `updated:` | AMP → AI-reviewer: "TRDD-<id> awaiting AI review" |
 | 9 | `testing` | `dev` | test runner | Any required test FAILED | `last-test-result: fail`; `last-test-at:`; `test-failures: +=1`; append failure post-mortem to body; bump `updated:` | AMP → assignee (via COS): "TRDD-<id> test failed; please fix" |
-| 10 | `testing` | `failed` | ORCH or AMAMA | `test-failures >= project-threshold` (default 5) | `column: failed`; body grows "## Abandonment post-mortem" section | AMP → AMAMA → USER: "TRDD-<id> failed after <N> test failures" |
+| 10 | `testing` | `failed` | ORCH or AMAMA | `test-failures >= project-threshold` (default 5) | `column: failed`; body grows "## Failure post-mortem" section; the card stays retryable | AMP → AMAMA → USER: "TRDD-<id> failed after <N> test failures" |
 | 11 | `ai_review` | `human_review` | AI reviewer | `review-requirements:` includes `human-review` or `human-evaluation`; AI review passed | bump `updated:`; review notes in body | AMP → AMAMA → USER: "TRDD-<id> needs human review" |
 | 12 | `ai_review` | `complete` | **INT** | `review-requirements:` does NOT include any `human-*`; AI review passed; PR merged; **INT validated the merged PR satisfies the TRDD** | bump `updated:`; gate on EHTs (see below) | AMP → ORCH (via COS): "TRDD-<id> validated against TRDD; complete" |
 | 13 | `ai_review` | `dev` | AI reviewer | AI review FOUND ISSUES | bump `updated:`; review notes in body | AMP → assignee (via COS): "TRDD-<id> review found issues" |
@@ -97,7 +97,7 @@ moves below.
 | 27 | `live_auditing` (entry) | `dev` | INT | `audit-conclusion: issue-confirmed` | `audit-conclusion: issue-confirmed`; body grows "## Fix plan"; bump `updated:` | AMP → ORCH (via COS): "TRDD-<id> audit found issue; needs fix" |
 | 28 | `<any working>` | `blocked` | owner of TRDD | `blocked-by:` becomes non-empty | `pre-block-column: <previous>`; bump `updated:` | AMP → ORCH: "TRDD-<id> blocked by: <ids>" |
 | 29 | `blocked` | `<pre-block-column>` | owner of TRDD | `blocked-by:` empties | restore `column: <pre-block-column>`; `pre-block-column: null`; bump `updated:` | AMP → ORCH: "TRDD-<id> unblocked; resumed" |
-| 30 | `<any non-terminal>` | `failed` | AMAMA or USER | USER marks failed | body: "## Abandonment decision" + rationale; bump `updated:` | AMP → ORCH (via COS): "TRDD-<id> failed per USER decision" |
+| 30 | `<any non-terminal>` | `failed` | AMAMA or USER | USER marks failed | body: "## Failure decision" + rationale; the card stays retryable; bump `updated:` | AMP → ORCH (via COS): "TRDD-<id> failed per USER decision" |
 | 31 | `<any non-terminal>` | `superseded` | ARCH | ARCH retroactively splits or groups | `superseded-by:` populated | AMP → ORCH (via COS): "TRDD-<id> superseded" |
 
 ## Pre-PR gate (dialog loop c)

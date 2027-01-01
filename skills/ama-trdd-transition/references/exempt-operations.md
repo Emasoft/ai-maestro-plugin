@@ -128,7 +128,8 @@ TRIO, agreed via:
 - maintainer: <https://github.com/Emasoft/ai-maestro-maintainer-agent/issues/7>
 - canonical spec: `design/specs/baseline-github-rulesets-spec.md` in the
   `Emasoft/ai-maestro` repo (the SSOT this block mirrors; the trio is
-  pinned by name in `tests/governance/baseline-spec-ratchet.test.ts`).
+  pinned by name in that repo's
+  `tests/governance/baseline-spec-ratchet.test.ts`).
 
 The three ratified rulesets (all `enforcement: active`; the first two
 `target: branch` on `ref_name.include: ["~DEFAULT_BRANCH"]`):
@@ -206,7 +207,7 @@ These are enforced by `caller_is_manager()` in `prrd_lib.py`.
 | `publish → published` (on RELEASER success) | Confirms artifact is live to users |
 | `deploy → live` (on DEPLOYER success) | Confirms service is live to users |
 | `live_auditing (entry) → dev` | Audit confirmed an issue; entering fix flow requires alignment |
-| `<any> → failed` | Abandoning a TRDD; permanent decision |
+| `<any> → failed` | Stops work on the TRDD until its cause is fixed; the card stays open and retryable (archiving it is the separate, permanent act) |
 | `<any non-design> → superseded` | Force-supersede (ARCH's design split is exempt; force-supersede is not) |
 
 ### Z. Escalation gates
@@ -301,7 +302,7 @@ discoverable via `findtrdd.py --grep "MANAGER reply: APPROVED"`.
 |---|---|
 | Agent makes a deploy without MANAGER awareness | `complete → deploy` is non-exempt; MANAGER must approve |
 | Agent merges a PR without USER awareness | Merge is non-exempt; MANAGER relays to USER for sensitive PRs |
-| Agent silently abandons a TRDD | `<any> → failed` is non-exempt; MANAGER reviews abandonment |
+| Agent silently gives up on a TRDD | `<any> → failed` is non-exempt; MANAGER reviews the failure |
 | Agent escalates routine work to MANAGER, causing review fatigue | Category A/B/C/D/E exempt — routine work doesn't escalate |
 | Agent is uncertain whether a transition is exempt | Conservative default: treat as non-exempt |
 | MANAGER misses the request | Timeout escalates to USER (autonomous fallback) |
