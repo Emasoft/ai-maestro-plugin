@@ -4,7 +4,7 @@ title: Adapt skills for 3-pillars-tasks-management plugin
 column: blocked
 status: tasked
 created: 2026-10-24T21:58:44+0200
-updated: 2027-01-01T17:47:11+0100
+updated: 2027-01-01T18:00:11+0100
 current-owner: user
 created-by: user
 task-type: feature
@@ -17,9 +17,9 @@ mandated-by: none
 approved: true
 approval-judge: user
 approval-datetime: 2026-10-24T21:58:44+0200
-blocked-by: [decision:3-pillars-plugin-publication, decision:python-scripts-fate]
+blocked-by: [decision:python-scripts-fate]
 pre-block-column: todo
-unblock-when: [decision:3-pillars-plugin-publication, decision:python-scripts-fate]
+unblock-when: [decision:python-scripts-fate]
 release-via: none
 ---
 
@@ -40,7 +40,7 @@ Add a plugin dependency only after publication, pinned to a version tag shaped 3
 
 ## Blockers
 
-1. The extracted 3-pillars-tasks-management plugin is not yet published; no plugin dependency can be added until publication.
+1. RESOLVED 2027-01-01: the 3-pillars-tasks-management plugin is published. Its repository Emasoft/3-pillars-tasks-management carries release tags 3-pillars-tasks-management--v0.2.2 through --v0.5.0 (checked with git ls-remote --tags), so a version-pinned dependency can now be declared.
 2. The owner has not decided the fate of the existing Python scripts in ai-maestro-plugin; dependent skill edits must wait for that decision.
 
 ## Acceptance criteria
