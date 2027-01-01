@@ -17,6 +17,7 @@ Pipeline stages (all fail-fast — any non-zero exit aborts):
    0. Bypass guard — reject CPV_SKIP_*, SKIP_*, NO_VERIFY env vars
    1. Check working tree is clean
    2. Lint files (ruff)
+   2b. Secret scan (gitleaks, full history) + bandit (tracked Python files)
    3. Validate plugin (uvx cpv-remote-validate plugin . --strict — fetches
       the canonical CPV validator from GitHub so this plugin never vendors
       a local copy and never drifts from upstream rules)
@@ -35,7 +36,8 @@ Gate stages (--gate mode, called by pre-push hook):
    G0. Orchestrator check — direct `git push` is blocked; only publish.py
        may initiate a push (verified via process ancestry, NOT env vars).
    G1. Version bump check (local vs remote, auto-detects origin/HEAD)
-   G2. Lint (ruff)
+  G2. Lint (ruff)
+  G2b. Secret scan (gitleaks, full history) + bandit (tracked Python files)
    G3. Validate (uvx cpv-remote-validate plugin . --strict)
    G3b. jscpd copy-paste parity (npx jscpd; issue #143) — runs CI's
         Mega-Linter COPYPASTE_JSCPD check locally off .jscpd.json; degrades
@@ -119,7 +121,14 @@ PRE_PUSH_HOOK_PIN_REL = ".githooks/pre-push.sha256"
 # history (this repo's CHANGELOG.md had been reduced to a single version section
 # by every release), and v5.4.0 syncs the spec to Claude Code v2.1.220-224,
 # which is the platform window this repo was aligned to in TRDD-OH3N6OXJ.
-CPV_REF = "git+https://github.com/Emasoft/claude-plugins-validation@v5.4.0"
+#
+# v5.4.0 -> v5.39.8: v5.4.0 stopped running at all ("integrity manifest
+# mismatch", exit before any check), so neither publish nor CI could pass.
+CPV_REF = "git+https://github.com/Emasoft/claude-plugins-validation@v5.39.8"
+
+# bandit release used by the security gate, pinned so a new release cannot
+# change the verdict of an unchanged tree.
+BANDIT_SPEC = "bandit==1.9.2"
 
 # Load gh / git retry wrappers from the sibling module so every push +
 # `gh release create` survives transient github.com hiccups (the retry
@@ -1138,6 +1147,11 @@ def run_gate(root: Path) -> int:
         return 1
     cprint(f"  {GREEN}Lint passed.{NC}")
 
+    # Gate 2b: secret scan + bandit. MANDATORY — no skip.
+    cprint(f"\n{BLUE}[G2b] Security gates (secret scan + bandit)...{NC}")
+    if not security_gates_pass(root):
+        return 1
+
     # Gate 3: Validate via REMOTE CPV validator. MANDATORY — no skip, no exceptions.
     # CORNERSTONE: a plugin cannot be pushed unless validation passes with 0
     # blocking issues (WARNING allowed). The validator is ALWAYS fetched from
@@ -1288,6 +1302,66 @@ def stage_lint(root: Path) -> None:
     run(["uv", "run", "mypy", "scripts/", "--ignore-missing-imports"], cwd=root)
     cprint(f"  {GREEN}Lint + typecheck passed.{NC}")
 
+def run_secret_scan(root: Path) -> int:
+    """Secret-scan the git history with gitleaks. 0 = no finding.
+
+    A missing gitleaks BLOCKS: "not scanned" is never a pass. Inline
+    `gitleaks:allow` comments are ignored so a line cannot exempt itself.
+    """
+    if not shutil.which("gitleaks"):
+        cprint(f"  {RED}BLOCKED: gitleaks not found on PATH (install: brew install gitleaks).{NC}")
+        return 1
+    cmd = ["gitleaks", "git", "--redact", "--no-banner", "--ignore-gitleaks-allow", "."]
+    return subprocess.run(cmd, cwd=str(root), timeout=900).returncode
+
+
+def _bandit_args(root: Path) -> list[str]:
+    """PYTHON_BANDIT_ARGUMENTS from .mega-linter.yml, so this gate and CI apply the same rules.
+
+    No file or no such line means no arguments, i.e. every bandit rule (the stricter side).
+    """
+    try:
+        text = (root / ".mega-linter.yml").read_text(encoding="utf-8")
+    except OSError:
+        return []
+    match = re.search(r"(?m)^PYTHON_BANDIT_ARGUMENTS:\s*\"([^\"]*)\"", text)
+    return match.group(1).split() if match else []
+
+
+def run_bandit(root: Path) -> int:
+    """Run bandit over every tracked Python file (scripts/ and tests/). 0 = no finding."""
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "--", "*.py"],
+        cwd=str(root),
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    files = [name for name in listed.stdout.split("\0") if name]
+    cmd = ["uvx", "--from", BANDIT_SPEC, "bandit", "--quiet", *_bandit_args(root), *files]
+    return subprocess.run(cmd, cwd=str(root), timeout=600).returncode
+
+
+def security_gates_pass(root: Path) -> bool:
+    """Run both canon security gates; report the first one that fails."""
+    cprint(f"  {BLUE}gitleaks git (full history){NC}")
+    if run_secret_scan(root) != 0:
+        cprint(f"  {RED}BLOCKED: secret scan failed.{NC}")
+        return False
+    cprint(f"  {BLUE}bandit (tracked Python files){NC}")
+    if run_bandit(root) != 0:
+        cprint(f"  {RED}BLOCKED: bandit findings.{NC}")
+        return False
+    cprint(f"  {GREEN}Secret scan + bandit passed.{NC}")
+    return True
+
+
+def stage_security(root: Path) -> None:
+    """Step 2b: secret scan (gitleaks) + bandit. MANDATORY — no skip."""
+    cprint(f"\n{BOLD}[2b/11] Security gates (secret scan + bandit)...{NC}")
+    if not security_gates_pass(root):
+        sys.exit(1)
 
 def stage_tests(root: Path) -> None:
     """Step 3: Run pytest. MANDATORY — no skip, no exceptions.
@@ -2422,6 +2496,7 @@ def main() -> int:
     stage_bypass_guard()
     stage_check_clean(root)
     stage_lint(root)
+    stage_security(root)  # MANDATORY — secret scan + bandit, before anything is bumped or tagged
     stage_tests(root)  # MANDATORY — no skip flag, no exceptions
     stage_validate(root)
     stage_marketplace_registration(root)  # Gate 6 parity with CPV's own publish.py
