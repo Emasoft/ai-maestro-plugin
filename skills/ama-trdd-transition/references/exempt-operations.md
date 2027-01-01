@@ -154,7 +154,8 @@ The three ratified rulesets (all `enforcement: active`; the first two
   `dismiss_stale_reviews_on_push:true`,
   `require_code_owner_review:false`,
   `require_last_push_approval:false`,
-  `required_review_thread_resolution:true`) and
+  `required_review_thread_resolution:true`; emitted only where the spec's
+  `require_pull_request_for(repo)` holds) and
   `required_status_checks` (`strict_required_status_checks_policy:true`,
   CI job ids auto-detected at apply time).
 
@@ -166,8 +167,8 @@ ratified trio deletes the orphaned legacy rulesets by name.
 **Non-exempt for this category** (require MANAGER approval):
 
 - Adding / removing a `bypass_actor` from a ratified ruleset.
-- Loosening a rule's parameters (e.g. lowering
-  `required_approving_review_count`).
+- Loosening a rule's parameters (e.g. setting
+  `dismiss_stale_reviews_on_push:false`).
 - Disabling required status checks.
 - Switching enforcement from `active` to `evaluate` or `disabled`.
 - Adding a new ruleset that affects the default branch.

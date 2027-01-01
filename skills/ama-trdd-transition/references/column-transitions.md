@@ -87,9 +87,9 @@ moves below.
 | 17 | `complete` | `deploy` | INT | `release-via: deploy` AND all EHTs terminal | bump `updated:` | AMP → INT: "spawn DEPLOYER subagent for TRDD-<id>" |
 | 18 | `complete` | (terminal) | — | `release-via: none` AND all EHTs terminal | (no further moves; TRDD remains in `complete`) | (none) |
 | 19 | `publish` | `published` | INT (after RELEASER returns success) | RELEASER subagent returned success | `published-version: <semver>`; `published-at: <iso>`; bump `updated:` | AMP → ORCH → COS → AMAMA: "TRDD-<id> published as <version>" |
-| 20 | `publish` | `failed` | INT (after RELEASER returns failure) | RELEASER subagent returned hard-fail | body: "## Publish failure post-mortem"; bump `updated:` | AMP → AMAMA → USER: "TRDD-<id> publish FAILED; investigate" |
+| 20 | `publish` | `failed` | INT (after RELEASER returns failure) | RELEASER subagent returned hard-fail | body: "## Publish failure post-mortem"; the card stays retryable; bump `updated:` | AMP → AMAMA → USER: "TRDD-<id> publish FAILED; investigate" |
 | 21 | `deploy` | `live` | INT (after DEPLOYER returns success) | DEPLOYER subagent returned success | `live-since: <iso>`; bump `updated:` | AMP → ORCH → COS → AMAMA: "TRDD-<id> live on <deploy-target>" |
-| 22 | `deploy` | `failed` | INT (after DEPLOYER returns failure) | DEPLOYER subagent returned hard-fail | body: "## Deploy failure post-mortem"; bump `updated:` | AMP → AMAMA → USER: "TRDD-<id> deploy FAILED; investigate" |
+| 22 | `deploy` | `failed` | INT (after DEPLOYER returns failure) | DEPLOYER subagent returned hard-fail | body: "## Deploy failure post-mortem"; the card stays retryable; bump `updated:` | AMP → AMAMA → USER: "TRDD-<id> deploy FAILED; investigate" |
 | 23 | `live` | `live_auditing` | INT | `soak-duration:` is set; entering soak window | bump `updated:` | (none; ambient monitoring) |
 | 24 | `live_auditing` (soak) | `live` | INT | soak window elapsed with no alerts | bump `updated:` | AMP → ORCH: "TRDD-<id> soak complete" |
 | 25 | (new) | `live_auditing` (entry) | INT or AUTO | New investigation task born (alert, sentry, log irregularity, user-report) | `task-type: audit`; `audit-trigger:`, `audit-target:`, `audit-evidence:`; `column: live_auditing` | AMP → ORCH: "TRDD-<id> investigation started: <audit-target>" |
