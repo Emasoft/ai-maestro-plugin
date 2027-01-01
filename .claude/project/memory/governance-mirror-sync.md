@@ -18,26 +18,6 @@ split-lineage: cc9840b5939c4effac960eb58cab1b1e
 upstream's `docs/GOVERNANCE-RULES.md`: what its own `branch:`/`synced-blob:` fields
 actually mean, why CORE tracks `main`, and the state of the v5.2.0 contradiction sweep.
 
-^ATOM-4ZIF-ICEA [desc: "the mirrored GOVERNANCE-RULES.md branch: field is UPSTREAM's own frontmatter and is NOT sync provenance, and CORE tracks main which can lag the governance-rules branch", keywords: governance_blob_sha_mismatch mirror_looks_stale_but_is_not branch_field_says_governance-rules_but_synced-blob_is_main false_drift_alarm_on_GOVERNANCE-RULES which_branch_does_the_mirror_track 44be10d5d351_vs_ceb4ac163bc0 two_sessions_disagree_about_the_governance_blob synced-blob_does_not_match_what_a_peer_reports is_my_governance_mirror_out_of_date spec_half_falsifies_a_single-file_blob_comparison, ocd: 2026-08-29, lmd: 2026-09-29, status: superseded, superseded-by: ATOM-167G-ULZ2]
-
-**`branch: governance-rules` inside `skills/team-governance/references/GOVERNANCE-RULES.md` is
-part of UPSTREAM's own frontmatter — it sits directly above upstream's `changelog:` and the
-mirror reproduces it verbatim. It does NOT say which branch this copy was taken from.** Only
-`synced-blob:` and `synced-at:` are CORE-added provenance. Reading `branch:` as provenance
-manufactures a drift alarm out of a correctly-synced file; it is adjacent to `changelog:` and
-reads exactly like provenance, so a faithful mirror and a mislabelled one look identical.
-
-**CORE tracks `main`, deliberately.** Verified 2026-08-29 via the GitHub API:
-`docs/GOVERNANCE-RULES.md` @main = `44be10d5d351…` (what the mirror pins, exact match) and
-@governance-rules = `ceb4ac163bc0…`. These are NOT two branches that disagree — `main` simply
-lags by one commit (`41266cf14ab2`, 2026-08-26, R6.6/R6.9 prose corrected to match code,
-TRDD-2XV78BND). Same lineage, one behind. Mirroring `governance-rules` instead would ship
-content that has not landed, and `docs/GOVERNANCE-RULES.md` is the PRIMARY EMANATION per its
-own §0 while `main` is the default branch — so tracking `main` is correct and
-`tests/test_governance_mirror_stamp.py` fires exactly when `main` advances, which is when the
-resync should happen. No manual watch is needed. See [[publish-and-validation-gate]]. [^1]
-
-
 ^ATOM-00DL-IIWM [desc: "comparing ONE governance file cannot tell branch fork from branch lag — the spec+rules PAIR can; fetch both halves of a stamp before any structural conclusion", keywords: comparing_one_file_cannot_tell_branch_fork_from_lag spec_plus_rules_pair_tells_fork_from_lag fetch_both_halves_before_concluding_branch peer_stamp_looked_like_main b96efb43adc9_spec_vs_6a4a1c9fa600 which_branch_does_a_stamp_belong_to governance-spec_and_GOVERNANCE-RULES_pair 928c96b3bed7 single_file_blob_comparison_ambiguous peer_stamp_branch_attribution rules_half_matched_main_spec_half_did_not, ocd: 2026-09-29, lmd: 2026-09-29]
 
 **Comparing ONE file cannot tell "branch fork" from "branch lag".** The pair
@@ -93,6 +73,28 @@ either untaught by CORE, deliberately DEP-deferred (approval/mandate rung semant
 consistent. Only the mirror SYNC itself remains, gated on the ai-maestro-plugin#56 answer
 about which half CORE owns. A 3-for-12 violation rate on unchecked rules is why the sweep
 must precede every future mirror sync.
+
+## Superseded
+
+^ATOM-4ZIF-ICEA [desc: "the mirrored GOVERNANCE-RULES.md branch: field is UPSTREAM's own frontmatter and is NOT sync provenance, and CORE tracks main which can lag the governance-rules branch", keywords: governance_blob_sha_mismatch mirror_looks_stale_but_is_not branch_field_says_governance-rules_but_synced-blob_is_main false_drift_alarm_on_GOVERNANCE-RULES which_branch_does_the_mirror_track 44be10d5d351_vs_ceb4ac163bc0 two_sessions_disagree_about_the_governance_blob synced-blob_does_not_match_what_a_peer_reports is_my_governance_mirror_out_of_date spec_half_falsifies_a_single-file_blob_comparison, ocd: 2026-08-29, lmd: 2026-09-29, status: superseded, superseded-by: ATOM-167G-ULZ2]
+
+**`branch: governance-rules` inside `skills/team-governance/references/GOVERNANCE-RULES.md` is
+part of UPSTREAM's own frontmatter — it sits directly above upstream's `changelog:` and the
+mirror reproduces it verbatim. It does NOT say which branch this copy was taken from.** Only
+`synced-blob:` and `synced-at:` are CORE-added provenance. Reading `branch:` as provenance
+manufactures a drift alarm out of a correctly-synced file; it is adjacent to `changelog:` and
+reads exactly like provenance, so a faithful mirror and a mislabelled one look identical.
+
+**CORE tracks `main`, deliberately.** Verified 2026-08-29 via the GitHub API:
+`docs/GOVERNANCE-RULES.md` @main = `44be10d5d351…` (what the mirror pins, exact match) and
+@governance-rules = `ceb4ac163bc0…`. These are NOT two branches that disagree — `main` simply
+lags by one commit (`41266cf14ab2`, 2026-08-26, R6.6/R6.9 prose corrected to match code,
+TRDD-2XV78BND). Same lineage, one behind. Mirroring `governance-rules` instead would ship
+content that has not landed, and `docs/GOVERNANCE-RULES.md` is the PRIMARY EMANATION per its
+own §0 while `main` is the default branch — so tracking `main` is correct and
+`tests/test_governance_mirror_stamp.py` fires exactly when `main` advances, which is when the
+resync should happen. No manual watch is needed. See [[publish-and-validation-gate]]. [^1]
+
 
 ## Governed by
 - [[architecture]] — the functionality hub this component sits under (its `## Applies to`
