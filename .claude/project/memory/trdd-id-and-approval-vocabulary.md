@@ -2,7 +2,7 @@
 name: trdd-id-and-approval-vocabulary
 description: "why are some TRDD ids lowercase and others uppercase / can I rename a TRDD id to make it conformant / my TRDD lookup finds nothing even though the card exists / find -name vs -iname on TRDD files / what replaced approval-tier: N / is it maestro or user at the top of the approval ladder / where is the tier-floor table and should a skill restate it / two plugins ship the same rule filename"
 ocd: 2026-07-22
-lmd: 2026-07-23
+lmd: 2026-10-05
 metadata:
   node_type: memory
   type: project
@@ -73,6 +73,11 @@ python3 scripts/prrd-trdd/findtrdd.py --validate "$FN" && git add "$FN"
 Measured 2026-08-02: with `;` the validate printed `column='completed' not in canonical enum`
 and the commit proceeded anyway — an invalid card landed and needed an amend. The failure is
 silent in the only place it matters, because the exit code is discarded.
+
+
+## See also
+
+- [[severity-is-not-probability]]
 
 ## Governed by
 

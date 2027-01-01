@@ -34,14 +34,27 @@ llm_externalizer_output/
 .janitor/
 .rechecker/
 
-# Agent report artifacts (often contain private paths / excerpts — never commit)
+# Agent reports hold private paths and machine state, so they stay out of this public
+# repo. The pinned CPV v5.4.0 also rejects a plugin that does not ignore reports/.
 /reports/
 /reports_dev/
+/evals/results/
 
-# Added by CPV standardize
+# Added by CPV standardize. Scratch folders stay ignored. A note worth keeping is
+# re-included here by name: CPV rejects a file that is both tracked and ignored.
 *_dev/
+!/docs_dev/
+/docs_dev/*
+!/docs_dev/20261002-eval-suite-authoring.md
+!/docs_dev/20261004-claude-mods-surface-research.md
+!/docs_dev/cc-alignment-scan-report.md
 .coverage
 *.bak
 /.trashcan/*
 !/.trashcan/.gitkeep
 !/.trashcan/README.txt
+# >>> ai-maestro-janitor: credential ignore rules (TRDD-V4DQJ1NV) >>>
+id_rsa*
+*.pem
+*.key
+# <<< ai-maestro-janitor: credential ignore rules (TRDD-V4DQJ1NV) <<<

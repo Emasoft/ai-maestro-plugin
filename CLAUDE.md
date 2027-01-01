@@ -97,3 +97,24 @@ whichever build won `cargo install` last silently decided whether the memory
 protocol in `~/.claude/rules/markdown-memory-recall.md` — which MANDATES those
 verbs after every memory edit — could run at all. `tests/test_memory_protocol_components.py`
 fails if the crate, the installer, or the release job comes back.
+
+<+-+-JANITOR-WIKIMEM-INDEX-START-(do-not-modify)-+-+> v1 digest=6c356fbec63f generated=2026-10-24T16:04:05+0200
+## Wikimem index (PROJECT scope) — recall by symptom, read on demand
+
+Deep knowledge lives in these pages, not in this file. Search: `memgrep recall "<symptom>" .claude/project/memory`.
+
+**architecture** — how does ai-maestro-plugin work — overview, the main parts (skills, AMP/AID scripts, PRRD/TRDD/Kanban governa…
+- [architecture](.claude/project/memory/architecture.md) — how does ai-maestro-plugin work — overview, the main parts (skills, AMP/AID scripts, PRRD/TRDD/Kanban governa…
+  - [publish-and-validation-gate](.claude/project/memory/publish-and-validation-gate.md) — why does local publish.py validate disagree with CI
+  - [trdd-id-and-approval-vocabulary](.claude/project/memory/trdd-id-and-approval-vocabulary.md) — why are some TRDD ids lowercase and others uppercase
+  - [test-guard-methodology](.claude/project/memory/test-guard-methodology.md) — why does my anti-vacuity test pass while checking nothing
+  - [prrd-lib-atomicity-and-locking](.claude/project/memory/prrd-lib-atomicity-and-locking.md) — why is write_prrd not a simple write_text
+  - [governance-mirror-sync](.claude/project/memory/governance-mirror-sync.md) — governance blob sha mismatch
+  - [hooks-runtime](.claude/project/memory/hooks-runtime.md) — directory guard returns allow or abstains
+  - [amp-native-transport](.claude/project/memory/amp-native-transport.md) — 403 not returned
+
+**Other topics**
+- [ai-maestro-plugin-eval-suite](.claude/project/memory/ai-maestro-plugin-eval-suite.md) — the eval case timed out even after I bumped the timeout
+- [external-claude-session-is-not-an-ai-maestro-agent](.claude/project/memory/external-claude-session-is-not-an-ai-maestro-agent.md) — should this plugin-dev session register with ai-maestro
+- [severity-is-not-probability](.claude/project/memory/severity-is-not-probability.md) — how should I argue a defect's severity
+<+-+-JANITOR-WIKIMEM-INDEX-END-(do-not-modify)-+-+>

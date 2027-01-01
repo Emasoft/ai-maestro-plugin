@@ -61,7 +61,7 @@ Condensed role view (from the four rules):
 **MEMBER is signal-only** — a MEMBER asks ORCH/INT to move the column (e.g.
 signals "code ready"), it does not flip coordination columns itself. **Release
 transitions** (`complete → publish|deploy`, `→ published`, `→ live`) and
-**abandonment** (`→ failed`) are NON-EXEMPT — request MANAGER approval first
+**failure** (`→ failed`, still retryable) are NON-EXEMPT — request MANAGER approval first
 (record it in the TRDD `## Approval log`). When unsure whether a move is exempt,
 treat it as non-exempt and request approval.
 
@@ -93,7 +93,7 @@ treat it as non-exempt and request approval.
 
 3. If your role is NOT the Mover, or the move is NON-EXEMPT and unapproved —
    STOP. Route it: ask the matrix Mover (e.g. ORCH for dispatch, INT for
-   `→ complete`), or request MANAGER approval for a release/abandon move.
+   `→ complete`), or request MANAGER approval for a release/failure move.
 
 4. Edit the TRDD: change `column:`, apply ALL the move's side-effects (e.g.
    `assignee:`, `feature-branch:`, `last-test-result:`, `pre-block-column:`,
@@ -140,7 +140,7 @@ INTEGRATOR wants to publish a completed TRDD.
 
 ## Scope
 
-Moves a TRDD's `column:` per the matrix (role-gated; release/abandon moves
+Moves a TRDD's `column:` per the matrix (role-gated; release/failure moves
 MANAGER-gated). Authoring is `ama-trdd-write`; non-column edits are
 `ama-trdd-update`; proposal-zone moves (`proposals/`↔`tasks/`/`refused/`/
 `archived/`) are `ama-proposal-approvals`; rendering is `ama-kanban-render`.

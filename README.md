@@ -27,6 +27,8 @@ Install from the `Emasoft/ai-maestro-plugins` marketplace inside Claude Code:
 /plugin install ai-maestro-plugin
 ```
 
+As of Claude Code 2.1.275, `claude plugin install <plugin> --marketplace <source>` offers to add an unknown marketplace first, so the explicit marketplace-add step above can be skipped.
+
 **`node` must be on `PATH`.** Every hook this plugin registers — session
 tracking, the `directory-guard` sandbox check, notifications, compaction
 handoff — runs `scripts/ai-maestro-hook.cjs` under Node. Hooks fail quietly
@@ -40,6 +42,8 @@ note-recall engine is published by the **ai-maestro-janitor** (which CORE declar
 as a plugin dependency, so it is present wherever CORE is); recall degrades to plain
 grep without it. Most messaging features also require a running AI Maestro
 server on `http://localhost:23000`.
+
+Since Claude Code 2.1.273, plugin and marketplace git clones leave Git LFS files as pointer stubs; this plugin stores no binaries via LFS (its optional `memgrep` installer fetches from GitHub releases), so no LFS checkout step is needed.
 
 ## Usage
 
@@ -203,6 +207,10 @@ AMP/AID state is written under `~/.agent-messaging/`:
 ├── registrations/       # external provider registrations
 └── attachments/         # downloaded attachments
 ```
+
+## Enterprise managed settings
+
+Under the Claude Code managed policy `allowManagedPermissionRulesOnly` (CC 2.1.282+), skill and command manifests no longer pre-approve their own `allowed-tools`, so every tool call prompts. That is expected degraded mode for fleet administrators, not a plugin bug — every one of this plugin's skills carries a skill-level `allowed-tools` pre-approval.
 
 ## License
 

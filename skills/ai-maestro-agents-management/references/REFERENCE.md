@@ -86,6 +86,8 @@
 
 **Only `hibernate` and `delete --confirm` may destroy the tmux session.**
 
+Note (Claude Code 2.1.285): CC background Bash commands now stop at their timeout (default 30 min, max 2 h) instead of running indefinitely. The plugin's long-running agent sessions run server-side via tmux and are unaffected.
+
 ---
 
 ## Agent Lifecycle Commands
