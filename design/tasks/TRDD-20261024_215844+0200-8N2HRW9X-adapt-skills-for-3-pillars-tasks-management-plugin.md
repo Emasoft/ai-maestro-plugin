@@ -40,7 +40,7 @@ Add a plugin dependency only after publication, pinned to a version tag shaped 3
 
 ## Blockers
 
-1. RESOLVED 2027-01-01: the 3-pillars-tasks-management plugin is published. Its repository Emasoft/3-pillars-tasks-management carries release tags 3-pillars-tasks-management--v0.2.2 through --v0.5.0 (checked with git ls-remote --tags), so a version-pinned dependency can now be declared.
+1. RESOLVED 2027-01-01: the 3-pillars-tasks-management plugin is published. Emasoft/3-pillars-tasks-management has GitHub releases v0.2.2 to v0.5.0 (gh release list), tags shaped 3-pillars-tasks-management--v0.2.2 to --v0.5.0 (git ls-remote --tags), and the emasoft-plugins marketplace lists it at version 0.5.0. It is NOT listed in the ai-maestro-plugins marketplace; declaring the dependency must first check that Claude Code resolves a dependency from another marketplace, or list the plugin in ai-maestro-plugins.
 2. The owner has not decided the fate of the existing Python scripts in ai-maestro-plugin; dependent skill edits must wait for that decision.
 
 ## Acceptance criteria
