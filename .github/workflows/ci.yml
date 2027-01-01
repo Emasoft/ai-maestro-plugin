@@ -187,8 +187,10 @@ jobs:
         # plugin names and .mcp.json entries — checks CPV does not run, so the
         # native validator gates every PR here too. --json (2.1.259+) gives
         # machine-readable output; a non-zero exit fails the job.
+        # Pinned, so a new Claude Code release cannot fail an unchanged pull
+        # request. 2.1.358 is the release this step passed with on 2027-01-01.
         run: |
-          npm install -g @anthropic-ai/claude-code
+          npm install -g @anthropic-ai/claude-code@2.1.358
           claude plugin validate --json .
 
   test:
