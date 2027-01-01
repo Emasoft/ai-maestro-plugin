@@ -11,7 +11,9 @@
     "body: mostly domain terms and TRDD-id fragments; 'meame' and 'sgent' are",
     "typos inside a verbatim USER-quote block the canonical preserves by design.",
     "ignoreRegExpList skips random TRDD and ATOM ids, and words that the generated",
-    "memory index in CLAUDE.md cuts short with an ellipsis."
+    "memory index in CLAUDE.md cuts short with an ellipsis.",
+    "'consen', 'WASAKVKJ' and 'XIWP' come from TRDD file names: MegaLinter also",
+    "checks a list of file names, where hyphens are already turned into spaces."
   ],
   "words": [
     "actionlint",
@@ -45,6 +47,7 @@
     "Claudes",
     "commitlint",
     "conftest",
+    "consen",
     "cooldown",
     "cprint",
     "cspell",
@@ -270,6 +273,7 @@
     "wagoid",
     "wakeable",
     "walkdir",
+    "WASAKVKJ",
     "webauthn",
     "wikimem",
     "workdirs",
@@ -277,6 +281,7 @@
     "worktree",
     "write",
     "xdist",
+    "XIWP",
     "xtrace",
     "yamllint",
     "zizmor",
