@@ -4,7 +4,7 @@ title: Adapt skills for 3-pillars-tasks-management plugin
 column: blocked
 status: tasked
 created: 2026-10-24T21:58:44+0200
-updated: 2027-01-01T18:00:11+0100
+updated: 2027-01-01T18:07:10+0100
 current-owner: user
 created-by: user
 task-type: feature
