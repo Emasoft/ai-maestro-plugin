@@ -19,9 +19,9 @@ approval-judge: user
 approval-datetime: 2026-10-24T21:58:44+0200
 blocked-by: [decision:3-pillars-plugin-publication, decision:python-scripts-fate]
 pre-block-column: todo
-blocker-probe: verify the plugin release exists and record the owner's Python-script decision
-blocker-holds-if: exit-nonzero
-blocker-probe-canary: exit-0
+
+
+
 unblock-when: [decision:3-pillars-plugin-publication, decision:python-scripts-fate]
 release-via: none
 ---
