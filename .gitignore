@@ -34,17 +34,20 @@ llm_externalizer_output/
 .janitor/
 .rechecker/
 
-# Final reports in reports/ are tracked: run sanitize-reports before committing one.
-# The folders below are written by the janitor and hold machine state and account
-# names, so they stay out of this public repo.
-/reports/continuity-build/
-/reports/janitor-*/
+# Agent reports hold private paths and machine state, so they stay out of this public
+# repo. The pinned CPV v5.4.0 also rejects a plugin that does not ignore reports/.
+/reports/
 /reports_dev/
 /evals/results/
 
-# Added by CPV standardize. Scratch folders stay ignored; a note worth keeping is
-# added by name with `git add -f`, and git then tracks it like any other file.
+# Added by CPV standardize. Scratch folders stay ignored. A note worth keeping is
+# re-included here by name: CPV rejects a file that is both tracked and ignored.
 *_dev/
+!/docs_dev/
+/docs_dev/*
+!/docs_dev/20261002-eval-suite-authoring.md
+!/docs_dev/20261004-claude-mods-surface-research.md
+!/docs_dev/cc-alignment-scan-report.md
 .coverage
 *.bak
 /.trashcan/*
