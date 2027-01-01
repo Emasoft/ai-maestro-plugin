@@ -125,7 +125,7 @@ principle applied to the completed-state. Full definition:
 ## Reverse moves NOT in the matrix
 
 - **Cannot** move from a terminal column (`published`, `live`,
-  `complete-with-no-release`, `superseded`) back to any
+  `complete` when `release-via: none`, `superseded`) back to any
   earlier column. Terminals are absorptive. New work = new TRDD. `failed` is NOT terminal: a failed card stays open/retryable (3-pillars spec 4.0.0, 3P-ZON-06) — return it to the column it came from (record `pre-block-column`-style provenance in the body) rather than abandoning it; archiving a failed card is a separate definitive act (`trddgrep archive`) reserved to MANAGER/CHIEF-OF-STAFF (in harness) or the USER, and an ARCHIVED failed card never re-opens.
 - **Cannot** skip the design column for non-trivial TRDDs. If you find
   yourself wanting to move `design`/`todo` → `dispatch` without ARCH
