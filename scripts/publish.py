@@ -36,8 +36,8 @@ Gate stages (--gate mode, called by pre-push hook):
    G0. Orchestrator check — direct `git push` is blocked; only publish.py
        may initiate a push (verified via process ancestry, NOT env vars).
    G1. Version bump check (local vs remote, auto-detects origin/HEAD)
-  G2. Lint (ruff)
-  G2b. Secret scan (gitleaks, full history) + bandit (tracked Python files)
+   G2. Lint (ruff)
+   G2b. Secret scan (gitleaks, full history) + bandit (tracked Python files)
    G3. Validate (uvx cpv-remote-validate plugin . --strict)
    G3b. jscpd copy-paste parity (npx jscpd; issue #143) — runs CI's
         Mega-Linter COPYPASTE_JSCPD check locally off .jscpd.json; degrades
@@ -122,9 +122,13 @@ PRE_PUSH_HOOK_PIN_REL = ".githooks/pre-push.sha256"
 # by every release), and v5.4.0 syncs the spec to Claude Code v2.1.220-224,
 # which is the platform window this repo was aligned to in TRDD-OH3N6OXJ.
 #
-# v5.4.0 -> v5.39.8: v5.4.0 stopped running at all ("integrity manifest
-# mismatch", exit before any check), so neither publish nor CI could pass.
-CPV_REF = "git+https://github.com/Emasoft/claude-plugins-validation@v5.39.8"
+# NEXT BUMP, v5.4.0 -> v5.39.8, is an open pull request (TRDD-G0A2XIWP). Run
+# locally, v5.4.0 stops at its own "integrity manifest mismatch" check before
+# it reads the plugin (claude-plugins-validation#417), so publish cannot pass
+# until the pin moves. v5.39.8 in turn flags four verbatim governance rows
+# (claude-plugins-validation#416), so the bump waits for that fix. All three
+# pins (here, ci.yml, release.yml) move in one commit.
+CPV_REF = "git+https://github.com/Emasoft/claude-plugins-validation@v5.4.0"
 
 # bandit release used by the security gate, pinned so a new release cannot
 # change the verdict of an unchanged tree.
