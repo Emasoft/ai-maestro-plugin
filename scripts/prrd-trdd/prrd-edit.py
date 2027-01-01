@@ -219,6 +219,7 @@ updated: {now_iso()}
 <populated by MANAGER on review: accept | reject | forward-to-user>
 """
     fpath.write_text(body, encoding="utf-8")
+    plib.stage_in_git(fpath)
     print(f"✓ proposal filed: {fpath.relative_to(root)}")
     print("  Routed via COS for MANAGER review.")
     return 0
