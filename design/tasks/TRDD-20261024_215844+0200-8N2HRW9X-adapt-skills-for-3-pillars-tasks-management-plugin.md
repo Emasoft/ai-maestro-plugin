@@ -4,7 +4,7 @@ title: Adapt skills for 3-pillars-tasks-management plugin
 column: blocked
 status: tasked
 created: 2026-10-24T21:58:44+0200
-updated: 2027-01-01T18:07:10+0100
+updated: 2027-01-01T18:13:38+0100
 current-owner: user
 created-by: user
 task-type: feature
@@ -40,7 +40,7 @@ Add a plugin dependency only after publication, pinned to a version tag shaped 3
 
 ## Blockers
 
-1. RESOLVED 2027-01-01: the 3-pillars-tasks-management plugin is published. Emasoft/3-pillars-tasks-management has GitHub releases v0.2.2 to v0.5.0 (gh release list), tags shaped 3-pillars-tasks-management--v0.2.2 to --v0.5.0 (git ls-remote --tags), and the emasoft-plugins marketplace lists it at version 0.5.0. It is NOT listed in the ai-maestro-plugins marketplace; declaring the dependency must first check that Claude Code resolves a dependency from another marketplace, or list the plugin in ai-maestro-plugins.
+1. RESOLVED 2027-01-01: the 3-pillars-tasks-management plugin is published. Emasoft/3-pillars-tasks-management has GitHub releases v0.2.2 to v0.5.0 (gh release list), tags shaped 3-pillars-tasks-management--v0.2.2 to --v0.5.0 (git ls-remote --tags), and the emasoft-plugins marketplace lists it at version 0.5.0. It is NOT listed in the ai-maestro-plugins marketplace. Per the Claude Code docs (Plugin dependencies, 'Depend on a plugin from another marketplace'), the dependency step must add emasoft-plugins to allowCrossMarketplaceDependenciesOn in the ai-maestro-plugins marketplace.json; without it a plugin.json dependency is skipped at install and this plugin then fails to load.
 2. The owner has not decided the fate of the existing Python scripts in ai-maestro-plugin; dependent skill edits must wait for that decision.
 
 ## Acceptance criteria
