@@ -10,7 +10,7 @@ there; the test for a missing gitleaks runs everywhere.
 from __future__ import annotations
 
 import inspect
-import random
+import secrets
 import shutil
 import string
 import subprocess
@@ -38,8 +38,7 @@ def _repo(root: Path, name: str, text: str) -> Path:
 
 def _fake_token() -> str:
     """A GitHub-shaped token built at run time, so this file never holds one."""
-    rng = random.Random(7)
-    return "gh" + "p_" + "".join(rng.choices(string.ascii_letters + string.digits, k=36))
+    return "gh" + "p_" + "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(36))
 
 
 def test_missing_gitleaks_blocks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
