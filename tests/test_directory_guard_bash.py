@@ -31,8 +31,10 @@ PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 GUARD = PLUGIN_ROOT / "scripts" / "directory-guard.cjs"
 
 # A sandbox root that exists nowhere real — every forbidden-path assertion is
-# relative to it, and benign $WORK writes target paths *inside* it.
-WORK = "/tmp/sandbox_dg_test_root"
+# relative to it, and benign $WORK writes target paths *inside* it. It must not sit
+# under the system temp dir: the guard always allows that, so the $WORK cases would
+# pass even if AGENT_WORK_DIR were ignored.
+WORK = "/nonexistent/sandbox_dg_test_root"
 
 pytestmark = pytest.mark.skipif(
     shutil.which("node") is None,

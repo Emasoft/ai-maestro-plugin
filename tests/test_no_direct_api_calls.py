@@ -183,6 +183,15 @@ def test_the_scanner_actually_scans() -> None:
     assert runnable >= 200, f"only {runnable} runnable lines extracted; the extractor is broken"
 
 
+# The root reachability probe is read from the shipped skill that runs it, not copied here,
+# so this row cannot drift from that line. A missing line fails at import.
+_ROOT_PROBE = next(
+    line.strip()
+    for line in (PLUGIN_ROOT / "skills" / "network-security" / "SKILL.md").read_text().splitlines()
+    if line.lstrip().startswith("curl ") and ":23000/" in line
+)
+
+
 @pytest.mark.parametrize(
     ("sample", "should_flag", "why"),
     [
@@ -191,7 +200,7 @@ def test_the_scanner_actually_scans() -> None:
         ("requests.get(f'{base}/api/teams')", True, "python client"),
         ('curl -s "https://api.github.com/repos/x/y"', False, "GitHub is out of scope"),
         ('curl -sL "https://raw.githubusercontent.com/o/r/main/f"', False, "GitHub raw"),
-        ('curl -s -o /dev/null "http://$(tailscale ip -4):23000/"', False, "root reachability probe"),
+        (_ROOT_PROBE, False, "root reachability probe"),
         ("aimaestro-agent.sh list --json", False, "the CLI layer — the correct form"),
     ],
 )

@@ -82,10 +82,9 @@ Editing rules (self-check):
    - **`approval-tier: N` is RETIRED** — decode a legacy number to its title
      (`0→none, 1→chief-of-staff, 2→manager, 3→user`) and rewrite it as the title.
 
-   The authoritative rung semantics are DEP, not CORE's — see
-   [approval-tiers-and-zones](../ama-trdd-transition/references/approval-tiers-and-zones.md)
-   and ai-maestro's `aimaestro-trdd-approval.md`.
-
+   The authoritative rung semantics are DEP, not CORE's (ai-maestro's
+   `aimaestro-trdd-approval.md`) — see
+   [approval-tiers-and-zones](../ama-trdd-transition/references/approval-tiers-and-zones.md):
    > Contents · A. The four design zones · B. The `proposal → planned` lifecycle · C. The `min-approval-requirement:` field (rung semantics defer to the DEP overlay) · D. Single-writer-per-domain (collision avoidance) · Batch approval syntax (the fast path)
 
 3. Validate the frontmatter still satisfies the grep-first invariants, then

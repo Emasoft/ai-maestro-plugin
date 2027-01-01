@@ -30,7 +30,8 @@ import pytest
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 HOOK = PLUGIN_ROOT / "scripts" / "ai-maestro-hook.cjs"
-CWD = "/tmp/ai_maestro_hook_test_cwd"
+# A session cwd that is only hashed into a state-file name; nothing is created there.
+CWD = "/nonexistent/ai_maestro_hook_test_cwd"
 
 pytestmark = pytest.mark.skipif(
     shutil.which("node") is None,
@@ -507,7 +508,7 @@ def test_index_survives_concurrent_writers_from_different_cwds(home: str) -> Non
     has no state" rather than as corruption, and a torn write fails the parse for
     every agent at once.
     """
-    cwds = [f"/tmp/ai_maestro_hook_index_{i}" for i in range(FANOUT)]
+    cwds = [f"/nonexistent/ai_maestro_hook_index_{i}" for i in range(FANOUT)]
     _feed_and_wait(
         _spawn_hooks(home, len(cwds)),
         [json.dumps({"hook_event_name": "SessionStart", "cwd": cwd}) for cwd in cwds],
