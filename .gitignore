@@ -34,12 +34,16 @@ llm_externalizer_output/
 .janitor/
 .rechecker/
 
-# Agent report artifacts (often contain private paths / excerpts — never commit)
-/reports/
+# Final reports in reports/ are tracked: run sanitize-reports before committing one.
+# The folders below are written by the janitor and hold machine state and account
+# names, so they stay out of this public repo.
+/reports/continuity-build/
+/reports/janitor-*/
 /reports_dev/
 /evals/results/
 
-# Added by CPV standardize
+# Added by CPV standardize. Scratch folders stay ignored; a note worth keeping is
+# added by name with `git add -f`, and git then tracks it like any other file.
 *_dev/
 .coverage
 *.bak
