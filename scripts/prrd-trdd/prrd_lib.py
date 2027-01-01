@@ -73,7 +73,7 @@ def stage_in_git(path: Path) -> None:
             ["git", "-C", str(path.parent), *args],
             capture_output=True,
             text=True,
-            timeout=8,  # three calls must fit inside the 30 s stale limit of prrd_lock
+            timeout=6,  # three calls must fit inside the 20 s another writer waits for prrd_lock
             check=False,
         )
 
