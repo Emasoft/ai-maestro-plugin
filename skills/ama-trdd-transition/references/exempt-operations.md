@@ -154,10 +154,11 @@ The three ratified rulesets (all `enforcement: active`; the first two
   `dismiss_stale_reviews_on_push:true`,
   `require_code_owner_review:false`,
   `require_last_push_approval:false`,
-  `required_review_thread_resolution:true`; emitted only where the spec's
-  `require_pull_request_for(repo)` holds) and
+  `required_review_thread_resolution:true`; emitted only for an
+  ai-maestro harness workdir or a repo not owned by the gh login, so a
+  solo-owned standalone repo has no such rule) and
   `required_status_checks` (`strict_required_status_checks_policy:true`,
-  CI job ids auto-detected at apply time).
+  CI job ids auto-detected at apply time; omitted when none are found).
 
 Applying this `baseline-*` trio as-is is EXEMPT. The legacy names
 (`janitor-baseline`, `default-branch-no-force-no-delete`,
