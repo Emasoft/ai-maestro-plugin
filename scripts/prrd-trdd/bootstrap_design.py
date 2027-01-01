@@ -10,7 +10,7 @@ Idempotent. Creates (if absent):
   design/refused/           — proposals never approved (column: refused)
   design/archived/          — terminal-DONE (completed/cancelled/superseded)
 
-Each empty zone gets a .gitkeep so git tracks it. design/ is git-tracked and
+Each empty zone gets a .gitkeep, which is staged so git tracks it. design/ is git-tracked and
 MUST NOT be gitignored — this script removes a stray `design/` ignore entry if
 it finds an exact-match line and warns about pattern matches it can't safely
 auto-edit.
@@ -70,6 +70,12 @@ def main(argv: list[str] | None = None) -> int:
             created.append(f"design/{zone}/")
 
     ensure_not_gitignored(root)
+    # After the ignore fix, or git would refuse. Markers left untracked by an
+    # earlier version are staged too.
+    for zone in ZONES:
+        keep = root / "design" / zone / ".gitkeep"
+        if keep.exists():
+            L.stage_in_git(keep)
 
     if created:
         print("created: " + ", ".join(created))

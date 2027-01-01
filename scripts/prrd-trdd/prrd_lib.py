@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 from contextlib import contextmanager
@@ -51,6 +52,44 @@ def prrd_path(project_root: Path | None = None) -> Path:
 def trdd_dir(project_root: Path | None = None) -> Path:
     root = project_root or find_project_root()
     return root / "design" / "tasks"
+
+
+# ───────────────── git staging ─────────────────
+
+
+def stage_in_git(path: Path) -> None:
+    """`git add` one exact file, so a new design/ file is never left untracked (#81).
+
+    A design file that git does not know about cannot be recovered by git, and
+    nothing else in the workflow adds it. Only `path` is staged, never a folder.
+
+    - Outside a git work tree, or without git installed: nothing to do.
+    - Gitignored: warn and go on. A LOCAL design/ is ignored on purpose, and
+      forcing the add would publish it.
+    - Any other failure: exit 5. The file itself is already written by then.
+    """
+    def git(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", "-C", str(path.parent), *args],
+            capture_output=True,
+            text=True,
+            timeout=8,  # three calls must fit inside the 30 s stale limit of prrd_lock
+            check=False,
+        )
+
+    try:
+        if git("rev-parse", "--is-inside-work-tree").stdout.strip() != "true":
+            return
+        if git("check-ignore", "-q", "--", path.name).returncode == 0:
+            warn(f"{path} is gitignored, so it was written but not staged")
+            return
+        added = git("add", "--", path.name)
+    except FileNotFoundError:
+        return
+    except subprocess.TimeoutExpired:
+        die(f"{path} was written, but git did not answer in time; run: git add -- {path}", 5)
+    if added.returncode != 0:
+        die(f"{path} was written, but git add failed: {added.stderr.strip()}", 5)
 
 
 # ───────────────── PRRD parsing ─────────────────
@@ -457,6 +496,7 @@ def write_prrd(doc: PRRDDoc, path: Path | None = None) -> None:
             os.replace(tmp, p)
         finally:
             tmp.unlink(missing_ok=True)
+        stage_in_git(p)  # still under the lock, so the index gets these bytes
 
 
 def render_prrd(doc: PRRDDoc) -> str:
@@ -696,7 +736,6 @@ def caller_is_manager() -> bool:
     if not aid:
         return False
     import shutil
-    import subprocess
 
     # Decoupled from the server API per MANAGER core#11 (no plugin calls /api/*
     # directly): resolve the caller's governance title through the frozen CLI

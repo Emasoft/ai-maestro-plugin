@@ -234,6 +234,8 @@ def promote(root: Path, src: Path, new_column: str, log_verb: str,
     )
     dst = zone_dir(root, target_zone) / src.name
     git_mv(root, src, dst)
+    # git mv moves the OLD index entry, and its plain-move fallback stages nothing.
+    L.stage_in_git(dst)
     return dst
 
 

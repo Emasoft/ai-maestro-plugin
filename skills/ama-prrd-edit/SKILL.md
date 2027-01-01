@@ -111,7 +111,8 @@ On non-zero exit the message is on STDERR. **Exit 4 = authority refused** — th
 script's `caller_is_manager()` gate rejected a non-MANAGER mutation; this is the
 gate working as designed. Do NOT retry with `--user` unless you ARE the solo
 USER; instead route per the permission matrix (propose / escalate). Exit 2 = a
-precondition failed (PRRD/TRDD missing — bootstrap first); exit 3 = not found.
+precondition failed (PRRD/TRDD missing — bootstrap first); exit 3 = not found;
+exit 5 = the file was written but `git add` failed (stage it by name, do not rerun the edit).
 If `resolve_pillar_scripts.sh` exits 1, the ai-maestro-plugin base is not
 installed — set `$AI_MAESTRO_PRRD_SCRIPTS_DIR` or install the base.
 

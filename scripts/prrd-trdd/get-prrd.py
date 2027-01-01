@@ -47,6 +47,7 @@ def cmd_init() -> int:
     p.parent.mkdir(parents=True, exist_ok=True)
     empty = plib.PRRDDoc(path=p)
     p.write_text(plib._render_prrd_default(empty), encoding="utf-8")
+    plib.stage_in_git(p)
     print(f"initialised PRRD at {p}")
     return 0
 
