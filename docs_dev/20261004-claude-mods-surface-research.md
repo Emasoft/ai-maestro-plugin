@@ -3,6 +3,9 @@
 > **Status 2027-01-01.** The NO-GO below was tied to Claude Code 2.1.285 and to an API then days
 > old. Both reasons have expired. Recheck the API pages before deciding; the role-by-role mapping
 > in the assessment is the part to reuse.
+>
+> Moved here on 2027-01-01 from `reports/claude-mods-research/20261004_134047+0200-claude-mods-surface-research.md`,
+> the path that the archived card TRDD-F8A6A872 cites.
 
 Date: 2026-10-04 · Requester: ai-maestro-plugin · Researcher: guide agent (docs-fetched, quotes verbatim)
 
