@@ -10,8 +10,8 @@
     "The 2026-08-05 batch (airgapped \u2026 workdirs) is the v5.2.0 governance-mirror",
     "body: mostly domain terms and TRDD-id fragments; 'meame' and 'sgent' are",
     "typos inside a verbatim USER-quote block the canonical preserves by design.",
-    "ignoreRegExpList skips random TRDD and ATOM ids, and words that the generated",
-    "memory index in CLAUDE.md cuts short with an ellipsis.",
+    "ignoreRegExpList skips random TRDD and ATOM ids. The CLAUDE.md override skips",
+    "words that the generated memory index there cuts short with an ellipsis.",
     "'consen', 'WASAKVKJ' and 'XIWP' come from TRDD file names: MegaLinter also",
     "checks a list of file names, where hyphens are already turned into spaces."
   ],
@@ -290,8 +290,7 @@
   ],
   "ignoreRegExpList": [
     "/\\b(?:TRDD|ATOM)-[A-Z0-9]{4}-?[A-Z0-9]{4}\\b/g",
-    "/\\btrdd-id: [A-Z0-9]{8}\\b/g",
-    "/\\b[a-z]+\u2026/g"
+    "/\\btrdd-id: [A-Z0-9]{8}\\b/g"
   ],
   "ignorePaths": [
     "uv.lock",
@@ -299,5 +298,13 @@
     "CHANGELOG.md",
     "node_modules/**",
     ".git/**"
+  ],
+  "overrides": [
+    {
+      "filename": "CLAUDE.md",
+      "ignoreRegExpList": [
+        "/\\b[a-z]+\u2026/g"
+      ]
+    }
   ]
 }
