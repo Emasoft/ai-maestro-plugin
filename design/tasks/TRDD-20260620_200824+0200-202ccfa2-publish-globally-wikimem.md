@@ -1,12 +1,12 @@
 ---
 trdd-id: 202ccfa2-4883-46af-9a1c-64e5305d6d0f
 title: publish-globally — cross-project visibility for PROJECT-scope wikimem via memgrep
-column: blocked
-pre-block-column: planned
-blocked-by: gh:Emasoft/ai-maestro-janitor#310
+column: planned
+pre-block-column: 
+blocked-by: []
 review-after: 2026-09-15
 created: 2026-06-20T20:08:24+0200
-updated: 2026-09-25T14:40:35+0200
+updated: 2027-01-01T22:23:28+0100
 current-owner: ai-maestro-plugin
 assignee: ai-maestro-plugin
 priority: 3
@@ -33,6 +33,7 @@ unblock-when: issue:Emasoft/ai-maestro-janitor#310 closed
 blocker-probe: gh issue view 310 --repo Emasoft/ai-maestro-janitor --json state -q .state
 blocker-holds-if: match:OPEN
 blocker-probe-canary: match:OPEN|CLOSED
+status: tasked
 ---
 
 # publish-globally — cross-project visibility for PROJECT-scope wikimem via memgrep
@@ -309,3 +310,11 @@ context. Read-only from any foreign project. Enforced:
   auto-publish; opt-in only.
 - LOCAL-scope notes are NOT publishable (machine-private) — `publish-sync` ignores anything
   outside a PROJECT memdir.
+
+## Approval log
+
+- 2027-01-01T22:23:22+0100 — column → planned. ai-maestro-janitor#310 is closed and its fix shipped in janitor v3.6.2 Cleared blocked-by (--clear-blocker override).
+
+## STATE 2027-01-01 (authoritative, newer than the STATE block above)
+
+- The engine blocker is gone: ai-maestro-janitor#310 was closed on 2026-10-06, fixed in janitor v3.6.2 (per the janitor's closing comment: recall follows file symlinks, dedups by realpath, and write verbs refuse a symlinked page). Not re-tested from this project. NEXT: check with the installed memgrep which parts of the design are still missing (the 2026-09-24 audit listed the per-project folder under published/ and a link or project resolver), then close this card or file the rest on the janitor.
