@@ -360,6 +360,10 @@ function isUnder(child, parent) {
  *
  * Returns array of forbidden paths found, empty if clean.
  */
+// One violation is enough to deny. Stopping at a few keeps a command with thousands
+// of targets inside the 3 s limit of the hook, which would otherwise cut the guard off.
+const MAX_VIOLATIONS = 10;
+
 function detectBashWriteTargets(command, agentWorkDir) {
   const violations = [];
 
@@ -454,6 +458,7 @@ function detectBashWriteTargets(command, agentWorkDir) {
 
   // 5-6c. Writes inside inline code (see findInlineWrites).
   for (const { target, label } of findInlineWrites(cmd)) {
+    if (violations.length >= MAX_VIOLATIONS) break;
     const resolved = resolveTarget(target);
     if (!isDevSink(resolved) && !isAllowedPath(resolved, agentWorkDir)) {
       violations.push(`${resolved} (${label})`);
@@ -483,6 +488,7 @@ function detectBashWriteTargets(command, agentWorkDir) {
   const multiTargetRegex = /(?:^|[;|&(\n]|\b(?:sudo|do|then|else|exec|command|time)\b)[ \t]*(rm|rmdir|tee)[ \t]([^;|&<>()\n]*)/g;
   for (const m of cmd.matchAll(multiTargetRegex)) {
     for (const word of m[2].split(/[ \t]/)) {
+      if (violations.length >= MAX_VIOLATIONS) break;
       if (!word || word.startsWith('-')) continue;
       const resolved = resolveTarget(word);
       const entry = `${resolved} (${m[1]} target)`;
@@ -609,7 +615,7 @@ function findInlineWrites(command) {
   // One space per run of whitespace: long runs would make the patterns below slow.
   const cmd = command.replace(/\s+/g, ' ');
   const found = [];
-  const arg = '(?:["\'`]([^"\'`]{1,4096})["\'`]|([^"\'`\\s;|&,)]{1,4096}))';
+  const arg = '["\'`]?([^"\'`;|&,)]{1,4096})["\'`]?';
   const rest = '\\s*(?:,([^)]{0,256}))?';
 
   /** Text from the interpreter's code flag onwards, or '' when it is not used. */
@@ -619,7 +625,7 @@ function findInlineWrites(command) {
   };
   const collect = (code, call, label, mayRead) => {
     for (const m of code.matchAll(new RegExp(call + arg + rest, 'g'))) {
-      if (!(mayRead && opensReadOnly(m[3]))) found.push({ target: m[1] || m[2], label });
+      if (!(mayRead && opensReadOnly(m[2]))) found.push({ target: m[1].trim(), label });
     }
   };
 
@@ -628,7 +634,7 @@ function findInlineWrites(command) {
 
   collect(python, '\\b(?:rmtree|os\\.(?:remove|unlink|rmdir|removedirs))\\s*\\(\\s*', 'python inline delete', false);
   for (const m of python.matchAll(new RegExp('\\bPath\\s*\\(\\s*' + arg + '\\s*\\)\\.(?:write_|unlink|rmdir|touch|mkdir)', 'g'))) {
-    found.push({ target: m[1] || m[2], label: 'python inline Path write' });
+    found.push({ target: m[1].trim(), label: 'python inline Path write' });
   }
 
   const node = codeAfter('node', '(?:-e|-p|-pe|--eval|--print)');
@@ -748,7 +754,7 @@ function resolveTarget(word) {
 
 function checkMatches(regex, command, group, agentWorkDir, violations, label) {
   let match;
-  while ((match = regex.exec(command)) !== null) {
+  while (violations.length < MAX_VIOLATIONS && (match = regex.exec(command)) !== null) {
     const target = match[group];
     if (target) {
       const resolved = resolveTarget(target);
@@ -772,7 +778,7 @@ function checkMatches(regex, command, group, agentWorkDir, violations, label) {
  */
 function checkMatchesAlt(regex, command, groups, agentWorkDir, violations, label) {
   let match;
-  while ((match = regex.exec(command)) !== null) {
+  while (violations.length < MAX_VIOLATIONS && (match = regex.exec(command)) !== null) {
     let target;
     for (const g of groups) {
       if (match[g]) {
@@ -867,7 +873,7 @@ function scanRedirects(command, agentWorkDir, violations) {
   }
 
   function pushIfForbidden(target) {
-    if (!target) return;
+    if (!target || violations.length >= MAX_VIOLATIONS) return;
     const resolved = resolveTarget(target);
     if (isDevSink(resolved)) return;
     if (!isAllowedPath(resolved, agentWorkDir)) {

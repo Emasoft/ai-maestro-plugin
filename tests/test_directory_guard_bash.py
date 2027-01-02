@@ -483,3 +483,10 @@ def test_work_folder_reached_through_a_link(monkeypatch: pytest.MonkeyPatch) -> 
         monkeypatch.setenv("HOME", str(home))
         assert guard_decision("echo x > ~/Code/project/new/file", str(work), cwd=work)[0] == "allow"
         assert guard_decision("echo x > ~/Code/other/file", str(work), cwd=work)[0] == "deny"
+
+
+def test_thousands_of_targets_stop_early() -> None:
+    """The guard stops after a few violations, so a huge command cannot outlast the hook limit."""
+    decision, reason = guard_decision("rm " + " ".join(f"/outside/{n}" for n in range(4000)))
+    assert decision == "deny"
+    assert reason.count("/outside/") <= 10
