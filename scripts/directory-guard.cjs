@@ -21,10 +21,11 @@
  *     enforcement layer is OS-level sandboxing the AI Maestro launcher must
  *     provide (sandbox-exec on macOS, bwrap/landlock on Linux); this guard
  *     raises the bar for the common write vectors and fails closed.
- *   - That OS-level layer is NOT there yet. Checked 2027-01-02 in ai-maestro
- *     85eae86b4: it has a macOS profile, but nothing applies it when an agent
- *     starts (TRDD-O0RHX7K6, blocked), and it denies listed places only. Until
- *     then this guard is the only thing that keeps an agent in its folder (#102).
+ *   - That OS-level layer is NOT there yet for an agent that runs in tmux. Checked
+ *     2027-01-02 in the source of ai-maestro, 85eae86b4: it has a macOS profile, but
+ *     nothing applies it when an agent starts (TRDD-O0RHX7K6, blocked), and it denies
+ *     listed places only. Until then this guard is the main thing that keeps such an
+ *     agent in its folder (#102). An agent made by the Docker route is in a container.
  *
  * Allowed write paths (when AGENT_WORK_DIR is set):
  *   - $AGENT_WORK_DIR/** (agent's own project)
@@ -240,7 +241,7 @@ function resolveAgentWorkDir() {
  * TIGHTEN enforcement is safe (adopted from PR #28). An agent stripped of ALL
  * markers is indistinguishable from a non-agent and would not be sandboxed —
  * acceptable because this guard is advisory (see SECURITY MODEL above); the
- * hard boundary has to be the launcher's OS-level sandbox, which does not exist yet.
+ * hard boundary has to be the launcher's OS-level sandbox, which does not exist yet outside Docker.
  */
 function isAiMaestroAgentContext() {
   const markers = ['AID_AUTH', 'AIMAESTRO_AGENT'];
@@ -687,7 +688,7 @@ function checkOneCommand({ words: [name, ...args], text, heredocs }, scan, depth
     }
   } else if (program in INLINE_FLAGS || program.startsWith('python')) {
     const flag = INLINE_FLAGS[program] || '-c';
-    const fed = heredocs.map(({ body }) => `${program} ${flag} ${body}`);
+    const fed = readsCodeFromInput(program, args) ? heredocs.map(({ body }) => `${program} ${flag} ${body}`) : [];
     for (const code of [dequoteCommand(text), ...fed]) {
       for (const { target, label } of findInlineWrites(code)) checkTarget(target, scan, label);
     }
@@ -708,14 +709,30 @@ function checkOneCommand({ words: [name, ...args], text, heredocs }, scan, depth
 // The option that gives inline code to an interpreter. Every python uses `-c`.
 const INLINE_FLAGS = { __proto__: null, node: '-e', ruby: '-e', perl: '-e' };
 
+/** True when an interpreter reads its code from its input: no inline code and no file name. */
+function readsCodeFromInput(program, args) {
+  const isPython = program.startsWith('python');
+  const givesCode = isPython ? /^-[a-zA-Z]*[cm]/ : /^(?:-[a-zA-Z]*[ep]|--eval|--print)/;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '-') return true;
+    if (!args[i].startsWith('-') || givesCode.test(args[i])) return false; // the input is data
+    if (isPython && /^-[WX]$/.test(args[i])) i++; // has a value
+  }
+  return true;
+}
+
 /**
  * The files and folders that a command changes, for programs where the place of a word or
  * the option before it decides. Empty for every other program.
  */
 function changedFiles(program, args) {
-  /** Values of an option: `-o x`, `-sSo x`, `-ox`, `--output x`, `--output=x`. */
-  const valuesOf = (letter, longName) => args.flatMap((arg, i) => {
-    const short = letter && new RegExp(`^-[a-zA-Z]*?${letter}(.*)$`, 's').exec(arg);
+  /**
+   * Values of an option: `-o x`, `-sSo x`, `-ox`, `--output x`, `--output=x`. `switches`
+   * are the letters that can stand before it. Any other letter takes the rest of the word
+   * as its own value: `-XPOST` holds no `-O`.
+   */
+  const valuesOf = (switches, letter, longName) => args.flatMap((arg, i) => {
+    const short = letter && new RegExp(`^-[${switches}]*?${letter}(.*)$`, 's').exec(arg);
     const attached = short ? short[1] : arg.startsWith(`${longName}=`) ? arg.slice(longName.length + 1) : '';
     if (attached) return [attached];
     return (short || arg === longName) && i + 1 < args.length ? [args[i + 1]] : [];
@@ -744,33 +761,42 @@ function changedFiles(program, args) {
     }
     case 'chmod':
     case 'chown': {
-      // The first word is the mode or the owner, unless it is `-x` or comes from a file.
-      const hasMode = args.some((arg) => /^(?:-[rwxXst]+|--reference=.*)$/.test(arg));
+      // The first word is the mode or the owner, unless it comes from a file or starts with
+      // a dash. A word such as `-x` or `-w,+x` is a mode: it is not made of option letters.
+      const hasMode = args.some((arg) => /^--reference/.test(arg) || (/^-[^-]/.test(arg) && !/^-[RvcHfhLP]+$/.test(arg)));
       return operands().slice(hasMode ? 0 : 1);
     }
     case 'sed': {
-      if (!args.some((arg) => /^(?:-[nrsEuz]*i|--in-place)/.test(arg))) return [];
+      // In one word with other options, only `e`, `f` and `i` take the rest as their value.
+      if (!args.some((arg) => /^(?:-[^-efiI]*[iI]|--in-place)/.test(arg))) return [];
       // The first word is the script, unless `-e` or `-f` gives it. macOS writes `-i ''`.
-      const scriptOption = /^(?:-[nrsEuz]*[ef]|--expression|--file)$/;
-      const hasScript = args.some((arg) => /^(?:-[nrsEuz]*[ef]|--expression|--file)/.test(arg));
+      const scriptOption = /^(?:-[^-efiI]*[ef]|--expression|--file)$/;
+      const hasScript = args.some((arg) => /^(?:-[^-efiI]*[ef]|--expression|--file)/.test(arg));
       return operands(scriptOption).filter(Boolean).slice(hasScript ? 0 : 1);
     }
     case 'dd':
       return args.filter((arg) => arg.startsWith('of=')).map((arg) => arg.slice(3));
     case 'curl': {
-      const named = [...valuesOf('o', '--output'), ...valuesOf(null, '--output-dir')];
-      const keepsName = args.some((arg) => /^(?:-[a-zA-Z]*O|--remote-name)/.test(arg));
+      const switches = '0-9aBfgGiIjJklLMnNOpqRsSvVZ#';
+      const named = [...valuesOf(switches, 'o', '--output'), ...valuesOf('', null, '--output-dir')];
+      const keepsName = args.some((arg) => new RegExp(`^(?:-[${switches}]*O|--remote-name)`).test(arg));
       return [...named, ...(keepsName ? ['.'] : [])].filter((file) => !isStdout(file));
     }
     case 'wget': {
       if (args.includes('--spider')) return [];
-      const named = [...valuesOf('O', '--output-document'), ...valuesOf('P', '--directory-prefix')];
+      const switches = 'bcdEhmFknHpqKrvLxNSV';
+      const named = [
+        ...valuesOf(switches, 'O', '--output-document'),
+        ...valuesOf(switches, 'P', '--directory-prefix'),
+      ];
       return named.length > 0 ? named.filter((file) => !isStdout(file)) : ['.'];
     }
     case 'tar': {
-      const extracts = /^-?[a-zA-Z]*x/.test(args[0] ?? '') || args.some((arg) => /^(?:-[a-zA-Z]*x|--extract$|--get$)/.test(arg));
-      if (!extracts) return [];
-      const folders = valuesOf('C', '--directory');
+      const switches = 'AcdGhiJjkMlmOnoPprRstSuvUwxWzZ';
+      const isExtract = new RegExp(`^(?:-[${switches}]*x|--extract$|--get$)`);
+      // The first word can hold the options without a dash: `tar xzf a.tgz`.
+      if (!/^[a-zA-Z]*x[a-zA-Z]*$/.test(args[0] ?? '') && !args.some((arg) => isExtract.test(arg))) return [];
+      const folders = valuesOf(switches, 'C', '--directory');
       return folders.length > 0 ? folders : ['.'];
     }
     default:
@@ -1046,7 +1072,7 @@ function splitCommands(command, { folder: startFolder, agentWorkDir }) {
   let word = null; // null | text of the word being read
   let skipNext = false; // the next word is a redirect target, checked by scanRedirects
   const heredocs = []; // opened on this line, bodies still to come
-  let ownHeredocs = []; // those of the command being read
+  let ownHeredocs = []; // those that are the input of the command being read
   let bodiesEnd = true; // false after a heredoc that never ends
   let arithmeticEnd = 0; // up to here `<<` is a shift and opens no heredoc
   const endWord = () => {
@@ -1117,7 +1143,8 @@ function splitCommands(command, { folder: startFolder, agentWorkDir }) {
         arithmeticEnd = close === -1 ? src.length : close;
       }
     } else if (ch === '<' || ch === '>') {
-      if (word !== null && /^\d+$/.test(word)) word = null; // the `2` of `2>&1` is no argument
+      const fd = word !== null && /^\d+$/.test(word) ? word : '';
+      if (fd) word = null; // the `2` of `2>&1` is no argument
       endWord();
       skipNext = true;
       if (src.startsWith('<<<', i)) {
@@ -1127,7 +1154,7 @@ function splitCommands(command, { folder: startFolder, agentWorkDir }) {
         if (tag) {
           const heredoc = { tag, stripTabs, body: '' };
           heredocs.push(heredoc);
-          ownHeredocs.push(heredoc);
+          if (fd === '' || fd === '0') ownHeredocs = [heredoc]; // a later input replaces an earlier one
         }
         skipNext = false; // the tag is read already
         i = next - 1;

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import resource
 import shutil
 import subprocess
 import tempfile
@@ -80,6 +81,12 @@ def tool_decision(tool: str, tool_input: dict, work_dir: str, cwd: Path | None) 
     out = json.loads(proc.stdout)
     hook = out["hookSpecificOutput"]
     return hook["permissionDecision"], hook.get("permissionDecisionReason", "")
+
+
+def children_cpu_seconds() -> float:
+    """CPU time used by the finished guard processes. Elapsed time depends on what else runs."""
+    used = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return used.ru_utime + used.ru_stime
 
 
 # ── The 11 verified-open bypasses (#1-8, 10, 11, 12, 13). DENY required. ──
@@ -789,11 +796,20 @@ OWN_WORDS_MUST_DENY = [
     ("install_folders", "install -d ok /etc/zz\nls"),
     ("chmod_first_file", "chmod 777 /etc/zz x"),
     ("chmod_mode_like_an_option", "chmod -x /etc/zz\nls"),
+    ("chmod_mode_with_a_comma", "chmod -w,+x /etc/zz\nls"),
+    ("chmod_options_and_mode", "chmod -Rv u+x /etc/zz\nls"),
+    ("sed_binary_in_place", "sed -bi s/a/b/ /etc/zz\nls"),
+    ("sed_quiet_script_in_place", "sed -ne s/a/b/p -i /etc/zz x"),
+    ("heredoc_besides_another_input", "bash <<A 3<<B\nrm a /etc/zz\nA\ndata\nB"),
+    ("heredoc_last_one_counts", "sh <<A <<B\necho\nA\nrm a /etc/zz\nB"),
     ("chown_second_file", "chown me:us x /etc/zz\nls"),
     ("sed_first_file", "sed -i s/a/b/ /etc/zz x"),
     ("sed_macos", "sed -i '' s/a/b/ /etc/zz\nls"),
     ("sed_with_e", "sed -i.bak -e s/a/b/ /etc/zz x"),
     ("curl_attached", "curl -sSLo/etc/zz http://x\nls"),
+    ("curl_keeps_name_elsewhere", "cd /etc && curl -fsSLO http://x/a"),
+    ("wget_keeps_name_elsewhere", "cd /etc && wget -q http://x/a"),
+    ("heredoc_to_python_with_options", "python3 -I -W ignore <<'EOF'\nopen('/etc/zz', 'w')\nEOF"),
     ("wget_folder", "wget -P /etc http://x\nls"),
     ("cp_behind_another_command", "timeout 5 cp a /etc/zz\nls"),
     ("cp_in_a_quoted_substitution", 'x="$(cp a /etc/zz)"'),
@@ -826,6 +842,13 @@ OWN_WORDS_MUST_ALLOW = [
     ("install_mode", "install -m 644 /etc/hosts hosts\nls /etc"),
     ("curl_to_stdout", "curl -o - http://x\nls /etc"),
     ("curl_address_with_option_text", "cd /etc && curl https://example.com/my-org/a"),
+    ("heredoc_replaced_by_a_later_one", "sh <<A <<B\nrm a /etc/obsolete\nA\necho done\nB"),
+    ("heredoc_is_input_of_a_module", "python3 -m json.tool <<'EOF'\n{\"a\": \"open('/etc/zz', 'w')\"}\nEOF"),
+    ("sed_script_file", "sed -nf /etc/script.sed a.txt\nls"),
+    ("curl_method", "cd /etc && curl -XPOST -HAccept:foo -dOK https://example.com/a"),
+    ("wget_header", "cd /etc && wget -UOld --spider http://x"),
+    ("tar_archive_named_x", "cd /etc && tar -cf/tmp/x.tar hosts"),
+    ("heredoc_is_input_of_python", "python3 build.py <<'EOF'\nopen('/etc/zz', 'w')\nEOF"),
     ("wget_to_stdout", "cd /etc && wget -qO- http://x | head"),
     ("tar_lists", "cd /etc && tar tf /tmp/a.tar"),
     ("tar_creates", "tar czf a.tgz src\nls /etc"),
@@ -860,17 +883,17 @@ def test_sources_and_reads_stay_allowed(command: str, tmp_path: Path) -> None:
 )
 def test_long_commands_are_judged_in_time(command: str, tmp_path: Path) -> None:
     """The hook is cut off after 3 seconds, and a guard that is cut off blocks nothing."""
-    start = time.perf_counter()
+    start = children_cpu_seconds()
     guard_decision(command, str(tmp_path), cwd=tmp_path)
-    assert time.perf_counter() - start < 3
+    assert children_cpu_seconds() - start < 2
 
 
 def test_very_deep_path_is_judged_in_time(tmp_path: Path) -> None:
     """The hook is cut off after 3 seconds, and a guard that is cut off blocks nothing."""
-    start = time.perf_counter()
+    start = children_cpu_seconds()
     decision, _ = guard_decision("rm " + "a/" * 30_000 + " /etc/zz", str(tmp_path), cwd=tmp_path)
     assert decision == "deny"
-    assert time.perf_counter() - start < 3
+    assert children_cpu_seconds() - start < 2
 
 
 def test_thousands_of_targets_stop_early() -> None:

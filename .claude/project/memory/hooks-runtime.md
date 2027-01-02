@@ -123,7 +123,6 @@ Facts that decide the code:
 
 
 ^ATOM-JACJ-V2TD [desc: "the directory guard reads targets from the words of each command: what follows cp or mv does not hide them, cd moves them, heredoc scripts are read, variables are unknown (#99, #103)", keywords: cp_to_an_outside_path_allowed_when_another_line_follows guard_misses_a_multi-line_command guard_denies_chmod_because_of_the_next_line cd_then_relative_write_allowed false_denial_python_open_variable sys.argv_read_as_a_file_name heredoc_script_not_checked_by_the_guard splitCommands_checkCommandWords_changedFiles npm_install_denied_by_the_directory_guard awk_comparison_denied_as_a_redirect cd_in_a_pipe_or_background, ocd: 2027-01-02, lmd: 2027-01-02]
-
 `checkCommandWords` in `scripts/directory-guard.cjs` takes targets from the real words of each command. The older patterns over the whole text stay only as a fallback for a command behind another, such as `timeout 5 cp a b`. They took the last word of the text for the target, so until #103 `cp a /etc/zz` was allowed when a next line, a comment or `2>&1` followed.
 
 - The script of `sh -c` or `eval`, and a heredoc fed to a shell, are command lines of their own (#98, #102). A heredoc fed to python, node, ruby or perl is read as inline code.
@@ -131,12 +130,11 @@ Facts that decide the code:
 - A later `cd` right before or after a pipe or `&`, or that ends an `&&` or `||` chain, may not take effect: the forbidden folder then counts. Not seen: `cd /tmp && ls &`, `{ cd /tmp; } | cat`, `false && cd /tmp && ls`, and a `cd` in an `if` that does not run.
 - A bare name in code (`open(p, "w")`, `sys.argv[1]`) and a word that starts with `$` are unknown, not files. Judging them as files denied 14 of 420 real commands.
 
-Not covered: values of variables, and code run from files.
+Not covered: values of variables, code run from files, a heredoc that reaches a shell through another program, calls in inline code that `findInlineWrites` does not know (`shutil.copy`, `os.rename`, `subprocess`), and `touch`, `mkdir`, `truncate`, `unlink`, `rsync` and the source of `mv` (#102).
 
 
-^ATOM-X3KF-60WP [desc: "no OS sandbox confines AI Maestro agents yet, so the directory guard is the only layer; how to test a guard change against real commands", keywords: is_there_an_OS_sandbox_for_agents launcher_sandbox-exec_profile_not_applied is_the_directory_guard_the_hard_limit can_an_agent_write_outside_its_work_folder defense_in_depth_claim_is_wrong how_to_test_the_directory_guard compare_old_and_new_guard_on_real_commands false_positives_of_the_guard guard_test_passes_on_macOS_and_fails_on_Linux tmp_path_is_always_allowed, ocd: 2027-01-02, lmd: 2027-01-02]
-
-The directory guard is the ONLY thing that keeps an agent in its folder. Its header used to present an OS sandbox of the launcher as the hard limit. Checked 2027-01-02 in the ai-maestro source (85eae86b4): `lib/agent-sandbox-profile.ts` builds a macOS profile, but nothing applies it when an agent starts (card TRDD-O0RHX7K6, blocked), and it denies listed places instead of allowing only the work folder. Check again before relying on it.
+^ATOM-X3KF-60WP [desc: "no OS sandbox confines AI Maestro agents in tmux yet (Docker agents are in a container), so the directory guard is the main layer; how to test a guard change against real commands", keywords: is_there_an_OS_sandbox_for_agents launcher_sandbox-exec_profile_not_applied is_the_directory_guard_the_hard_limit can_an_agent_write_outside_its_work_folder defense_in_depth_claim_is_wrong how_to_test_the_directory_guard compare_old_and_new_guard_on_real_commands false_positives_of_the_guard guard_test_passes_on_macOS_and_fails_on_Linux tmp_path_is_always_allowed, ocd: 2027-01-02, lmd: 2027-01-02]
+For an agent that runs in tmux, the directory guard is the main thing that keeps it in its folder. An agent made by the Docker route of ai-maestro is in a container that mounts its work folder. The guard's header used to present an OS sandbox of the launcher as the hard limit. Checked 2027-01-02 in the ai-maestro source (85eae86b4): `lib/agent-sandbox-profile.ts` builds a macOS profile, but nothing applies it when an agent starts (card TRDD-O0RHX7K6, blocked), and it denies listed places instead of allowing only the work folder. Check again before relying on it.
 
 To test a guard change, also run the old and the new guard over real Bash commands from the local session logs and compare the answers. Cases written by hand missed every one of the false denials that this found.
 
