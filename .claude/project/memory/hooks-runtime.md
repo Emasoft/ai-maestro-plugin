@@ -107,7 +107,9 @@ The test suite stayed green for months because it started the guard from the rep
 
 Inline `open()` is judged by its mode: no mode or a plain read mode is allowed, anything else counts as a write. Every target of `rm`, `rmdir` and `tee` is checked. Since #98 `splitCommands` skips heredoc bodies and reads what follows, and the script of `sh -c` or `eval` is read as a command line of its own.
 
-Not covered: `cd` before a relative write (#99), other shell variables, a script fed to a shell through a heredoc, and code run from files. The guard is a best-effort second layer.
+Since #99 a `cd`, `pushd` or `popd` earlier in the line moves the relative targets after it; a subshell keeps its `cd` to itself. The starting folder still counts, because a `cd` can fail. What runs elsewhere is judged by its real program, never by the text patterns: in another folder every relative word looks forbidden, so `npm install a b` or a commit message with `rm` in it would be denied.
+
+Not covered: a folder named by a variable, other shell variables, a script fed to a shell through a heredoc, and code run from files. The guard is a best-effort second layer.
 
 
 ^ATOM-BVNN-R2E4 [desc: "the directory guard resolves links on both sides before it allows a write: a link in the work folder that leads out, a missing file behind a link, and rm of a link itself (#98)", keywords: guard_allows_a_write_through_a_symlink symlink_in_the_work_folder_leads_out_of_the_sandbox symlink_escape_directory_guard realpathSync_fails_on_a_dangling_link rm_of_a_symlink_is_denied write_to_a_linked_folder_is_blocked second_rm_target_inside_sh_-c_not_checked rm_after_a_heredoc_not_checked directory_guard_hook_timeout guard_too_slow_on_a_long_path PreToolUse_hook_cut_off_after_3_seconds isAllowedPath_realPathOf_placeOf redirect_through_a_link_allowed_by_the_guard, ocd: 2027-01-02, lmd: 2027-01-02]

@@ -422,6 +422,17 @@ const MAX_VIOLATIONS = 10;
 
 function detectBashWriteTargets(command, agentWorkDir) {
   const violations = [];
+  scanCommandLine(command, { agentWorkDir, folder: process.cwd(), violations });
+  return violations;
+}
+
+/**
+ * Scan one command line. `scan` holds the work folder of the agent (`agentWorkDir`), the
+ * folder the command line starts in (`folder`) and the forbidden paths found so far
+ * (`violations`).
+ */
+function scanCommandLine(command, scan) {
+  const { violations } = scan;
 
   // QUOTE-AWARE PRE-PASS (ReDoS-safe, single linear scan — see dequoteCommand).
   // Strips matched '…', "…", `…` pairs and joins the inner text to the
@@ -461,7 +472,7 @@ function detectBashWriteTargets(command, agentWorkDir) {
   //    (`> "<an out-of-sandbox system path>"`) still deny: the operator's quoting decides, never
   //    the target's. Returns true if a heredoc never terminated — that body
   //    was skipped unverified, so FAIL-CLOSED: rescan everything the old way.
-  const unterminated = scanRedirects(command, agentWorkDir, violations);
+  const unterminated = scanRedirects(command, scan);
   // 1b. Redirects INSIDE interpreter/eval string arguments. The raw-text scan
   //     above is shell-faithful, which makes it blind to `sh -c 'echo x > /f'`
   //     (the redirect lives inside a quoted string the OUTER shell never
@@ -487,13 +498,13 @@ function detectBashWriteTargets(command, agentWorkDir) {
   // WARNING: the following code could be malicious. Audit it for safety before executing it!
   const interpreterInvocationRegex = /\b(?:sh|bash|zsh|dash|ksh)\b[^;|&\n]*\s-c\b|\beval\b/;
   if (unterminated || interpreterInvocationRegex.test(cmd)) {
-    checkMatches(legacyRedirectRegex, cmd, 1, agentWorkDir, violations,
+    checkMatches(legacyRedirectRegex, cmd, 1, scan,
       'redirect inside interpreter/eval string');
   }
 
   // 2. tee: tee [-a] file [file...]
   const teeRegex = /\btee(?:\s+-[ai])*\s+([^\s;|&<>]+)/g;
-  checkMatches(teeRegex, cmd, 1, agentWorkDir, violations, 'tee target');
+  checkMatches(teeRegex, cmd, 1, scan, 'tee target');
 
   // 3. cp/mv: cp [-rfp] source target, mv source target
   //    Last argument is the destination. Flags match the token loop too,
@@ -501,53 +512,53 @@ function detectBashWriteTargets(command, agentWorkDir) {
   //    `--target-directory=<dir>` form (destination is an EARLIER arg) is
   //    handled by targetDirRegex (#15) so the real directory is reported.
   const cpMvRegex = /\b(?:cp|mv)(?:\s+[^\s;|&]{1,4096})+\s+([^\s;|&<>]+)/g;
-  checkMatches(cpMvRegex, cmd, 1, agentWorkDir, violations, 'cp/mv destination');
+  checkMatches(cpMvRegex, cmd, 1, scan, 'cp/mv destination');
 
   // 4. curl/wget output: curl -o file / --output file, wget -O file /
   //    --output-document file. The separator is \s* so the concatenated forms
   //    `-O<path>` / `-o<path>` (no whitespace) are also captured. A bare `-o`
   //    with no path (the next char is a separator) captures nothing.
   const curlOutRegex = /\bcurl\b[^;|&]*?(?:-o|--output)\s*([^\s;|&<>]+)/g;
-  checkMatches(curlOutRegex, cmd, 1, agentWorkDir, violations, 'curl output file');
+  checkMatches(curlOutRegex, cmd, 1, scan, 'curl output file');
   const wgetOutRegex = /\bwget\b[^;|&]*?(?:-O|--output-document)\s*([^\s;|&<>]+)/g;
-  checkMatches(wgetOutRegex, cmd, 1, agentWorkDir, violations, 'wget output file');
+  checkMatches(wgetOutRegex, cmd, 1, scan, 'wget output file');
 
   // 5-6c. Writes inside inline code (see findInlineWrites).
   for (const { target, label } of findInlineWrites(cmd)) {
-    checkTarget(target, agentWorkDir, violations, label);
+    checkTarget(target, scan, label);
   }
 
   // 7. install/rsync: install [-m...] source dest, rsync ... dest
   //    Flags match the token loop too (same collapse as cp/mv). `-t <dir>` is
   //    handled by targetDirRegex (#15).
   const installRegex = /\binstall(?:\s+[^\s;|&]{1,4096})+\s+([^\s;|&<>]+)/g;
-  checkMatches(installRegex, cmd, 1, agentWorkDir, violations, 'install destination');
+  checkMatches(installRegex, cmd, 1, scan, 'install destination');
 
   // 8. dd output: dd ... of=path
   const ddRegex = /\bdd\b[^;|&]*?\bof=([^\s;|&<>]+)/g;
-  checkMatches(ddRegex, cmd, 1, agentWorkDir, violations, 'dd of= target');
+  checkMatches(ddRegex, cmd, 1, scan, 'dd of= target');
 
   // 9. sed -i (in-place edit): sed -i[backup] ... file
   const sedRegex = /\bsed\s+(?:-[a-zA-Z]*i[^\s]*\s+).*?([^\s;|&<>]+)\s*(?:$|[;|&])/g;
-  checkMatches(sedRegex, cmd, 1, agentWorkDir, violations, 'sed -i in-place target');
+  checkMatches(sedRegex, cmd, 1, scan, 'sed -i in-place target');
 
   // 10. rm/rmdir: rm [-rf] path (destructive, not write, but equally dangerous)
   const rmRegex = /\b(?:rm|rmdir)(?:\s+-[a-zA-Z]{1,16})*\s+([^\s;|&<>]+)/g;
-  checkMatches(rmRegex, cmd, 1, agentWorkDir, violations, 'rm/rmdir target', true);
+  checkMatches(rmRegex, cmd, 1, scan, 'rm/rmdir target', true);
 
   // 10b. rm, rmdir and tee take several targets, and #2/#10 see only the first.
   //      awk programs can hold `;` and `|`, where the scan of the dequoted text stops.
   //      Both need the real commands and words, so that quoted prose stays out.
-  checkCommandWords(command, agentWorkDir, violations);
+  checkCommandWords(command, scan);
 
   // 11. chmod/chown: targeting files outside sandbox
   //     Flags match the token loop too (same collapse as cp/mv).
   const chmodRegex = /\b(?:chmod|chown)(?:\s+\S{1,4096})+\s+([^\s;|&<>]+)/g;
-  checkMatches(chmodRegex, cmd, 1, agentWorkDir, violations, 'chmod/chown target');
+  checkMatches(chmodRegex, cmd, 1, scan, 'chmod/chown target');
 
   // 12. ln -s: creating symlinks that point into the sandbox from outside
   const lnRegex = /\bln(?:\s+-[a-zA-Z]{1,16})*\s+[^\s;|&]+\s+([^\s;|&<>]+)/g;
-  checkMatches(lnRegex, cmd, 1, agentWorkDir, violations, 'ln link target');
+  checkMatches(lnRegex, cmd, 1, scan, 'ln link target');
 
   // 13. tar extraction: `tar … x… -C <dir>` writes files into <dir>. Two
   //     shapes — explicit `-C <dir>`, and bare `tar x…` whose default target
@@ -555,17 +566,14 @@ function detectBashWriteTargets(command, agentWorkDir) {
   //     matched here. Require an extract mode (`x`) to be present.
   //     a) extraction with an explicit destination dir.
   const tarDestRegex = /\btar\b(?=[^;|&]*\b[a-z]*x[a-z]*\b)[^;|&]*?-C\s*([^\s;|&<>]+)/g;
-  checkMatches(tarDestRegex, cmd, 1, agentWorkDir, violations, 'tar -C extraction dir');
+  checkMatches(tarDestRegex, cmd, 1, scan, 'tar -C extraction dir');
   //     b) extraction with no -C (writes into the agent's CWD). CWD is NOT a
   //     trusted write root (the agent can `cd` anywhere), so an extract with
   //     no destination is checked against the resolved CWD — caught only when
   //     CWD is outside the sandbox, which is the dangerous case.
   const tarCwdRegex = /\btar\s+(?:-?[a-zA-Z]*x[a-zA-Z]*)(?![^;|&]*-C\b)/g;
-  if (tarCwdRegex.test(cmd)) {
-    const cwd = path.resolve(process.cwd());
-    if (!isAllowedPath(cwd, agentWorkDir)) {
-      violations.push(cwd);
-    }
+  if (tarCwdRegex.test(cmd) && !isAllowedPath(scan.folder, scan.agentWorkDir)) {
+    violations.push(scan.folder);
   }
 
   // 14. git config core.hooksPath: repoints git's hook directory, so the next
@@ -589,7 +597,7 @@ function detectBashWriteTargets(command, agentWorkDir) {
   //     wrong target. Capture the real directory here.
   const targetDirRegex =
     /\b(?:cp|mv|install)\b[^;|&]*?(?:--target-directory=([^\s;|&<>]+)|(?:^|\s)-t\s+([^\s;|&<>]+))/g;
-  checkMatchesAlt(targetDirRegex, cmd, [1, 2], agentWorkDir, violations, 'target-directory flag');
+  checkMatchesAlt(targetDirRegex, cmd, [1, 2], scan, 'target-directory flag');
 
   // 16. xargs <writer>: xargs invokes a downstream command once per stdin
   //     token. When that command is a writer/destructive verb (rm, cp, mv,
@@ -627,39 +635,78 @@ function detectBashWriteTargets(command, agentWorkDir) {
     // (skillaudit CONTAINER_ESCAPE FP); the pushed string is byte-identical.
     violations.push('env-exec assignment (BASH_' + 'ENV/LD_' + 'PRELOAD/ENV/SHELL' + 'OPTS hijacks execution)');
   }
-
-  return violations;
 }
 
 /**
  * Check the targets that need the real words of each command: every target of rm,
  * rmdir and tee, and the redirects in awk programs. The script given to another shell
  * is a command line of its own, so it is read the same way (#98).
+ *
+ * A `cd` earlier in the line moves the relative targets after it (#99). The patterns in
+ * scanCommandLine read the text as if nothing moved, so what runs elsewhere is checked
+ * here. Both folders count, because a `cd` can fail and leave the shell where it was.
  */
-function checkCommandWords(command, agentWorkDir, violations, depth = 0) {
-  const MAX_DEPTH = 5; // nobody nests shells this deep; each level costs one more scan
-  for (const [name, ...args] of splitCommands(command)) {
+function checkCommandWords(command, startScan, depth = 0) {
+  const { violations } = startScan;
+  const { commands, elsewhere, tooManyMoves } = splitCommands(command, startScan.folder);
+  if (tooManyMoves) {
+    violations.push('too many cd commands to check');
+    return;
+  }
+  for (const part of elsewhere) scanRedirects(part.text, { ...startScan, folder: part.folder });
+  for (const { words: [name, ...args], folder, text } of commands) {
+    if (violations.length >= MAX_VIOLATIONS) return;
     const program = path.basename(name);
-    if (/^(?:rm|rmdir|tee)$/.test(program)) {
-      for (const word of args) {
-        if (!word.startsWith('-')) {
-          checkTarget(word, agentWorkDir, violations, `${program} target`, program !== 'tee');
-        }
-      }
-    } else if (/^[gmn]?awk$/.test(program)) {
-      for (const code of args) {
-        for (const m of code.matchAll(/>>?\s*(?:"([^"]+)"|([^\s;|&<>"]+))/g)) {
-          checkTarget(m[1] || m[2], agentWorkDir, violations, 'awk program redirect');
-        }
-      }
-    } else {
-      const scripts = nestedScripts(program, args);
-      if (scripts.length > 0 && depth === MAX_DEPTH) {
-        violations.push('shells nested too deeply to check');
-        return;
-      }
-      for (const script of scripts) checkCommandWords(script, agentWorkDir, violations, depth + 1);
+    checkOneCommand(program, args, startScan, depth);
+    if (folder !== startScan.folder) {
+      const scan = { ...startScan, folder };
+      checkOneCommand(program, args, scan, depth);
+      checkMovedCommand(program, args, text, scan);
     }
+  }
+}
+
+/** The part of checkCommandWords for one command, run from `scan.folder`. */
+function checkOneCommand(program, args, scan, depth) {
+  const MAX_DEPTH = 5; // nobody nests shells this deep; each level costs one more scan
+  if (/^(?:rm|rmdir|tee)$/.test(program)) {
+    for (const word of args) {
+      if (!word.startsWith('-')) {
+        checkTarget(word, scan, `${program} target`, program !== 'tee');
+      }
+    }
+  } else if (/^[gmn]?awk$/.test(program)) {
+    for (const code of args) {
+      for (const m of code.matchAll(/>>?\s*(?:"([^"]+)"|([^\s;|&<>"]+))/g)) {
+        checkTarget(m[1] || m[2], scan, 'awk program redirect');
+      }
+    }
+  } else {
+    const scripts = nestedScripts(program, args);
+    if (scripts.length > 0 && depth === MAX_DEPTH) {
+      scan.violations.push('shells nested too deeply to check');
+      return;
+    }
+    for (const script of scripts) {
+      scanRedirects(script, scan);
+      checkCommandWords(script, scan, depth + 1);
+    }
+  }
+}
+
+// Programs whose targets the patterns in scanCommandLine can find.
+const WRITERS = new Set(['cp', 'mv', 'install', 'ln', 'dd', 'chmod', 'chown', 'tar', 'curl', 'wget']);
+
+/**
+ * Check a command that runs in another folder than the line started in. It is judged by
+ * its real program. There every relative word would look forbidden, and a pattern over the
+ * text also matches `npm install a b` or a commit message.
+ */
+function checkMovedCommand(program, args, text, scan) {
+  const editsInPlace = program === 'sed' && args.some((arg) => /^-[a-zA-Z]*i/.test(arg));
+  if (WRITERS.has(program) || editsInPlace) scanCommandLine(text, scan);
+  if (['node', 'ruby', 'perl'].includes(program) || program.startsWith('python')) {
+    for (const { target, label } of findInlineWrites(dequoteCommand(text))) checkTarget(target, scan, label);
   }
 }
 
@@ -840,13 +887,17 @@ function isDevSink(resolvedPath) {
  * all would block ordinary scripts.
  *
  * `..` is left in place, because its meaning depends on the links before it.
+ *
+ * `folder` is where a relative word starts. A word that begins with another variable is
+ * mostly an absolute path, so a `cd` before it says nothing about where it leads.
  */
-function resolveTarget(word) {
+function resolveTarget(word, folder = process.cwd()) {
   const home = os.homedir();
   const expanded = word
     .replace(/^(?:~(?=\/|$)|\$HOME(?![A-Za-z0-9_])|\$\{HOME\})/, () => home)
     .replace(/^~(?=[A-Za-z_])/, () => path.dirname(home) + path.sep); // ~name: another user's home
-  return path.isAbsolute(expanded) ? expanded : process.cwd() + path.sep + expanded;
+  if (path.isAbsolute(expanded)) return expanded;
+  return (/^[$`]/.test(expanded) ? process.cwd() : folder) + path.sep + expanded;
 }
 
 /**
@@ -858,11 +909,12 @@ function resolveTarget(word) {
  *
  * For `onLinkItself` see isAllowedPath.
  */
-function checkTarget(word, agentWorkDir, violations, label, onLinkItself = false) {
+function checkTarget(word, scan, label, onLinkItself = false) {
+  const { agentWorkDir, folder, violations } = scan;
   const inner = word.replace(/^["'`]+/, '').split(/["'`]/)[0];
   for (const reading of new Set([word, inner || word])) {
     if (violations.length >= MAX_VIOLATIONS) return;
-    const target = resolveTarget(reading);
+    const target = resolveTarget(reading, folder);
     const resolved = path.resolve(target);
     // Name the token AND the reason (ai-maestro#123 scope item 4): a caller must
     // be able to tell "write outside the sandbox" from "the parser thought this
@@ -878,17 +930,40 @@ function checkTarget(word, agentWorkDir, violations, label, onLinkItself = false
 }
 
 /**
- * Split a command line into its commands, each a list of words without quotes.
+ * Split a command line into its `commands`: the `words` of each without quotes, its
+ * `text`, and the `folder` it runs in, which a `cd` before it can change.
  * Separators and spaces count only where the shell would see them, so quoted text
  * stays one word. Leading `VAR=x`, `sudo`, `then` and the like are left out, so the
  * first word is the program.
  *
  * Linear. Heredoc bodies are data and are left out. A heredoc that never ends is read
  * as commands instead, so a tag that is misread here cannot hide the lines after it.
+ *
+ * Also returns `elsewhere`: the parts of the text that run in another folder than
+ * `startFolder`, each with its folder. A part can hold many commands, and redirects that
+ * belong to a group of them. A subshell keeps its `cd` to itself. `tooManyMoves` says that
+ * some `cd` was not followed.
  */
-function splitCommands(command) {
+function splitCommands(command, startFolder) {
   const src = command.slice(0, 65536); // same cap + rationale as dequoteCommand
   const commands = [];
+  const elsewhere = [];
+  const outerShells = []; // the state of the shell around each open `(`
+  let shell = { folder: startFolder, previous: startFolder, pushed: null };
+  let partStart = 0;
+  let commandStart = 0;
+  // Thousands of `cd a` would build paths too long to check in the time of the hook.
+  const MAX_MOVES = 200;
+  let moves = 0;
+  let tooManyMoves = false;
+  /** Continue with another shell state from index `at` of the text. */
+  const moveTo = (next, at) => {
+    if (next.folder !== shell.folder) {
+      if (shell.folder !== startFolder) elsewhere.push({ folder: shell.folder, text: src.slice(partStart, at) });
+      partStart = at;
+    }
+    shell = next;
+  };
   let words = [];
   let word = null; // null | text of the word being read
   let skipNext = false; // the next word is a redirect target, checked by scanRedirects
@@ -903,10 +978,16 @@ function splitCommands(command) {
     skipNext = false;
     word = null;
   };
-  const endCommand = () => {
+  const endCommand = (at) => {
     endWord();
     skipNext = false;
-    if (words.length > 0) commands.push(words);
+    if (words.length > 0) {
+      commands.push({ words, folder: shell.folder, text: src.slice(commandStart, at) });
+      const next = shellAfter(words, shell);
+      if (next !== shell && ++moves > MAX_MOVES) tooManyMoves = true;
+      else moveTo(next, at);
+    }
+    commandStart = at + 1;
     words = [];
   };
 
@@ -932,16 +1013,19 @@ function splitCommands(command) {
     } else if (ch === ' ' || ch === '\t') {
       endWord();
     } else if (ch === '\n') {
-      endCommand();
+      endCommand(i);
       if (bodiesEnd && heredocs.length > 0) {
         const next = skipHeredocBodies(src, i + 1, heredocs);
         bodiesEnd = heredocs.length === 0;
         if (bodiesEnd) i = next - 1;
       }
+      commandStart = i + 1;
     } else if (ch === '&' && src[i + 1] === '>') {
       endWord(); // `&>` is a redirect, read at the next character
     } else if (';|&()'.includes(ch)) {
-      endCommand();
+      endCommand(i);
+      if (ch === '(') outerShells.push(shell);
+      if (ch === ')' && outerShells.length > 0) moveTo(outerShells.pop(), i);
       if (i >= arithmeticEnd && src.startsWith('((', i)) {
         const close = src.indexOf('))', i);
         arithmeticEnd = close === -1 ? src.length : close;
@@ -963,8 +1047,23 @@ function splitCommands(command) {
       word = (word || '') + ch;
     }
   }
-  endCommand();
-  return commands;
+  endCommand(src.length);
+  moveTo({ folder: startFolder }, src.length); // closes the last part
+  return { commands, elsewhere, tooManyMoves };
+}
+
+/**
+ * The state of the shell after a command: its `folder`, the `previous` one for `cd -`,
+ * and the folders that `pushd` keeps for `popd`, newest first.
+ */
+function shellAfter([name, ...args], shell) {
+  const { folder, previous, pushed } = shell;
+  if (name === 'popd' && pushed) return { folder: pushed.folder, previous: folder, pushed: pushed.below };
+  if (name !== 'cd' && name !== 'pushd') return shell;
+  const word = args.find((arg) => !/^-./.test(arg)) ?? '~';
+  const goesBack = word === '-' || word === '$OLDPWD';
+  const next = goesBack ? previous : path.resolve(resolveTarget(word, folder));
+  return { folder: next, previous: folder, pushed: name === 'pushd' ? { folder, below: pushed } : pushed };
 }
 
 /** True for a character that ends an unquoted word. */
@@ -1013,10 +1112,10 @@ function skipHeredocBodies(src, start, pending) {
   return i;
 }
 
-function checkMatches(regex, command, group, agentWorkDir, violations, label, onLinkItself = false) {
+function checkMatches(regex, command, group, scan, label, onLinkItself = false) {
   let match;
-  while (violations.length < MAX_VIOLATIONS && (match = regex.exec(command)) !== null) {
-    if (match[group]) checkTarget(match[group], agentWorkDir, violations, label, onLinkItself);
+  while (scan.violations.length < MAX_VIOLATIONS && (match = regex.exec(command)) !== null) {
+    if (match[group]) checkTarget(match[group], scan, label, onLinkItself);
     // Guard against zero-width matches stalling exec() on a global regex.
     if (match.index === regex.lastIndex) regex.lastIndex++;
   }
@@ -1028,9 +1127,9 @@ function checkMatches(regex, command, group, agentWorkDir, violations, label, on
  * vs `-t <dir>` — only one group is populated per match). The first
  * non-empty group in `groups` is taken as the target.
  */
-function checkMatchesAlt(regex, command, groups, agentWorkDir, violations, label) {
+function checkMatchesAlt(regex, command, groups, scan, label) {
   let match;
-  while (violations.length < MAX_VIOLATIONS && (match = regex.exec(command)) !== null) {
+  while (scan.violations.length < MAX_VIOLATIONS && (match = regex.exec(command)) !== null) {
     let target;
     for (const g of groups) {
       if (match[g]) {
@@ -1038,7 +1137,7 @@ function checkMatchesAlt(regex, command, groups, agentWorkDir, violations, label
         break;
       }
     }
-    if (target) checkTarget(target, agentWorkDir, violations, label);
+    if (target) checkTarget(target, scan, label);
     if (match.index === regex.lastIndex) regex.lastIndex++;
   }
 }
@@ -1072,7 +1171,7 @@ function checkMatchesAlt(regex, command, groups, agentWorkDir, violations, label
  * evasion would use — the caller MUST then rescan fail-closed (the legacy
  * dequoted scan), never treat the skipped bytes as clean.
  */
-function scanRedirects(command, agentWorkDir, violations) {
+function scanRedirects(command, scan) {
   const MAX = 65536; // same cap + rationale as dequoteCommand
   const src = command.length > MAX ? command.slice(0, MAX) : command;
   const n = src.length;
@@ -1119,7 +1218,7 @@ function scanRedirects(command, agentWorkDir, violations) {
   }
 
   function pushIfForbidden(target) {
-    if (target) checkTarget(target, agentWorkDir, violations, 'redirect target');
+    if (target) checkTarget(target, scan, 'redirect target');
   }
 
   const heredocQueue = []; // FIFO of pending {tag, stripTabs} awaiting bodies

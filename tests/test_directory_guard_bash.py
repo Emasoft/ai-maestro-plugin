@@ -663,6 +663,87 @@ def test_text_that_only_mentions_rm_is_allowed(command: str, tmp_path: Path) -> 
     assert decision == "allow", reason
 
 
+# ── Issue #99: a cd earlier in the line moves the relative targets after it.
+
+CD_MUST_DENY = [
+    ("redirect", "cd /etc && echo a > zz"),
+    ("rm_after_semicolon", "cd /etc; rm zz"),
+    ("rm_next_line", "cd /etc\nrm zz"),
+    ("no_argument_is_home", "cd && echo a > zz"),
+    ("home", "cd ~ && rm -rf Documents"),
+    ("flag", "cd -P /etc && tee zz < a"),
+    ("pushd", "pushd /etc && echo a > zz"),
+    ("subshell_after_cd", "cd /etc && (rm zz)"),
+    ("cd_in_a_subshell", "(cd /etc && echo a > zz)"),
+    ("redirect_of_a_group", "cd /etc && { echo a; echo b; } > zz"),
+    ("cp", "cd /etc && cp /tmp/a zz"),
+    ("sed_in_place", "cd /etc && sed -i s/a/b/ zz"),
+    ("dd", "cd /etc && ls && dd if=/tmp/a of=zz"),
+    ("curl", "cd /etc && curl -o zz http://x"),
+    ("tar_into_the_folder", "cd /etc && tar xf /tmp/a.tar"),
+    ("inline_code", """cd /etc && python3 -c 'open("zz","w")'"""),
+    ("shell_after_cd", "cd /etc && sh -c 'echo a > zz'"),
+    ("cd_in_a_shell", "sh -c 'cd /etc && echo a > zz'"),
+    ("two_steps", "cd / && cd etc && rm zz"),
+    ("inside_then_outside", "cd sub && cd /etc && rm zz"),
+    ("back_and_forth", "cd sub; cd /etc; cd -; cd -; rm zz"),
+    ("variable_below_a_known_folder", "cd /etc/$X && rm zz"),
+    ("heredoc_target", "cd /etc && cat <<EOF > zz\nhi\nEOF"),
+    ("after_a_heredoc", "cat <<EOF\nhi\nEOF\ncd /etc && rm zz"),
+    ("in_a_condition", "if cd /etc; then rm zz; fi"),
+    ("cd_that_fails", "cd nope; rm a ../zz"),
+    ("more_cd_than_can_be_followed", "cd a;" * 300 + "rm b"),
+]
+
+
+@pytest.mark.parametrize("command", [c[1] for c in CD_MUST_DENY], ids=[c[0] for c in CD_MUST_DENY])
+def test_relative_write_after_cd_is_denied(command: str, tmp_path: Path) -> None:
+    """A relative target belongs to the folder that the shell is in by then."""
+    assert guard_decision(command, str(tmp_path), cwd=tmp_path)[0] == "deny"
+
+
+def test_cd_through_a_link(linked_work: Path) -> None:
+    """A link that leads out is followed for cd too."""
+    for command in ("cd out && echo a > zz", "cd out && echo a > ../zz"):
+        assert guard_decision(command, str(linked_work), cwd=linked_work)[0] == "deny", command
+    assert guard_decision("cd inner && echo a > zz", str(linked_work), cwd=linked_work)[0] == "allow"
+
+
+# WORK stands for the work folder.
+CD_MUST_ALLOW = [
+    ("subshell_keeps_its_cd", "(cd /etc && ls) > log.txt"),
+    ("substitution_keeps_its_cd", "x=$(cd /etc && pwd); echo $x > a"),
+    ("back_with_oldpwd", 'cd /etc && ls; cd "$OLDPWD" && echo a > notes.txt'),
+    ("back_with_dash", "cd /etc && ls; cd - && rm a"),
+    ("back_with_popd", "pushd /etc; ls; popd; echo a > x"),
+    ("back_by_name", "cd /etc && ls; cd WORK/sub && echo a > x"),
+    ("absolute_target_in_temp", "cd /etc && cat hosts > /tmp/readme.txt"),
+    ("absolute_target_in_work", "cd /etc && cp hosts WORK/hosts"),
+    ("target_in_a_variable", 'cd /etc && cp hosts "$DEST/x" && ls > "$OUT"'),
+    ("cd_to_a_variable", 'cd "$DIR" && echo a > x'),
+    ("cd_to_the_root_of_the_repo", 'cd "$(git rev-parse --show-toplevel)" && echo a > x'),
+    ("cd_inside", "cd sub && echo a > x && rm y"),
+    ("cd_to_temp", "cd /tmp && echo a > x && rm -rf y"),
+    ("commit_message", "cd /etc && git commit -m 'fix rm handling > now'"),
+    ("package_install", "cd /etc && npm install a b"),
+    ("container_flag", "cd /etc && docker run --rm alpine ls"),
+    ("search_for_rm", "cd /etc && grep -rn 'rm foo' ."),
+    ("sed_without_in_place", "cd /etc && sed -n 's/rm foo//p' hosts"),
+    ("inline_read", """cd /etc && python3 -c 'print(open("hosts").read())'"""),
+    ("discard_output", "cd /etc && ls 2>/dev/null; ls 2>&1 | head"),
+    ("archive_to_temp", "cd /etc && tar cf /tmp/a.tar hosts"),
+    ("cd_in_prose", "echo 'cd /etc' && rm a"),
+    ("cd_in_a_heredoc", "cat <<EOF > a\ncd /etc\nEOF\nrm a"),
+]
+
+
+@pytest.mark.parametrize("command", [c[1] for c in CD_MUST_ALLOW], ids=[c[0] for c in CD_MUST_ALLOW])
+def test_ordinary_use_of_cd_is_allowed(command: str, tmp_path: Path) -> None:
+    """Reading elsewhere, and writing to a named allowed place from there, is ordinary work."""
+    decision, reason = guard_decision(command.replace("WORK", str(tmp_path)), str(tmp_path), cwd=tmp_path)
+    assert decision == "allow", reason
+
+
 def test_very_deep_path_is_judged_in_time(tmp_path: Path) -> None:
     """The hook is cut off after 3 seconds, and a guard that is cut off blocks nothing."""
     start = time.perf_counter()
