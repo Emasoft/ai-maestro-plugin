@@ -299,8 +299,32 @@ function isAllowedPath(resolvedPath, agentWorkDir) {
     return true;
   }
 
+  // 6. The work folder reached by another name, such as ~/Code/x when ~/Code is a
+  //    link to another disk (#96). Real paths are compared on both sides, so a
+  //    link that leads OUT of the work folder does not pass here.
+  if (isUnder(realPathOf(resolvedPath), realPathOf(agentWorkDir))) {
+    return true;
+  }
+
   // Everything else → blocked
   return false;
+}
+
+/** The path with links resolved. Parts that do not exist yet are kept as they are. */
+function realPathOf(absPath) {
+  const fs = require('fs');
+  let head = absPath;
+  let tail = '';
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync(head), tail);
+    } catch {
+      const parent = path.dirname(head);
+      if (parent === head) return absPath;
+      tail = path.join(path.basename(head), tail);
+      head = parent;
+    }
+  }
 }
 
 /**
@@ -454,6 +478,18 @@ function detectBashWriteTargets(command, agentWorkDir) {
   const rmRegex = /\b(?:rm|rmdir)(?:\s+-[a-zA-Z]{1,16})*\s+([^\s;|&<>]+)/g;
   checkMatches(rmRegex, cmd, 1, agentWorkDir, violations, 'rm/rmdir target');
 
+  // 10b. rm, rmdir and tee take several targets, and #2/#10 see only the first.
+  //      Only at the start of a command, so that prose and `docker run --rm` stay out.
+  const multiTargetRegex = /(?:^|[;|&(\n]|\b(?:sudo|do|then|else|exec|command|time)\b)[ \t]*(rm|rmdir|tee)[ \t]([^;|&<>()\n]*)/g;
+  for (const m of cmd.matchAll(multiTargetRegex)) {
+    for (const word of m[2].split(/[ \t]/)) {
+      if (!word || word.startsWith('-')) continue;
+      const resolved = resolveTarget(word);
+      const entry = `${resolved} (${m[1]} target)`;
+      if (!isDevSink(resolved) && !isAllowedPath(resolved, agentWorkDir) && !violations.includes(entry)) violations.push(entry);
+    }
+  }
+
   // 11. chmod/chown: targeting files outside sandbox
   //     Flags match the token loop too (same collapse as cp/mv).
   const chmodRegex = /\b(?:chmod|chown)(?:\s+\S{1,4096})+\s+([^\s;|&<>]+)/g;
@@ -560,7 +596,8 @@ function opensReadOnly(args) {
  * `perl -e` and awk programs. `command` is the dequoted command, where the quotes
  * INSIDE the code are still present.
  *
- * Every call after the interpreter is checked, not only the first. open() is
+ * Only the common write and delete calls are known here. Each of them is checked
+ * wherever it appears after the interpreter, not only the first time. open() is
  * reported only when its mode can write, so reading a file outside the sandbox
  * stays allowed.
  *
@@ -572,13 +609,12 @@ function findInlineWrites(command) {
   // One space per run of whitespace: long runs would make the patterns below slow.
   const cmd = command.replace(/\s+/g, ' ');
   const found = [];
-  const flags = '(?:\\s+-[a-zA-Z]{1,16}){0,8}';
   const arg = '(?:["\'`]([^"\'`]{1,4096})["\'`]|([^"\'`\\s;|&,)]{1,4096}))';
   const rest = '\\s*(?:,([^)]{0,256}))?';
 
   /** Text from the interpreter's code flag onwards, or '' when it is not used. */
   const codeAfter = (names, flag) => {
-    const at = new RegExp('\\b(?:' + names + ')' + flags + '\\s+' + flag + '(?=\\s)').exec(cmd);
+    const at = new RegExp('\\b(?:' + names + ')(?= )[^;|&]{0,200}? ' + flag + '(?= )').exec(cmd);
     return at ? cmd.slice(at.index + at[0].length) : '';
   };
   const collect = (code, call, label, mayRead) => {
@@ -590,11 +626,16 @@ function findInlineWrites(command) {
   const python = codeAfter('python[0-9.]{0,6}', '-[a-zA-Z]{0,8}c');
   collect(python, '\\bopen\\s*\\(\\s*(?:[rRbBuUfF]{1,2}(?=["\'`]))?', 'python inline open()', true);
 
+  collect(python, '\\b(?:rmtree|os\\.(?:remove|unlink|rmdir|removedirs))\\s*\\(\\s*', 'python inline delete', false);
+  for (const m of python.matchAll(new RegExp('\\bPath\\s*\\(\\s*' + arg + '\\s*\\)\\.(?:write_|unlink|rmdir|touch|mkdir)', 'g'))) {
+    found.push({ target: m[1] || m[2], label: 'python inline Path write' });
+  }
+
   const node = codeAfter('node', '(?:-e|-p|-pe|--eval|--print)');
-  collect(node, '(?:write|append)File(?:Sync)?\\s*\\(\\s*', 'node inline write', false);
+  collect(node, '\\b(?:writeFile|appendFile|rm|rmdir|unlink|truncate|createWriteStream)(?:Sync)?\\s*\\(\\s*', 'node inline write', false);
 
   const ruby = codeAfter('ru' + 'by', '-[a-zA-Z]{0,8}e');
-  collect(ruby, '\\b(?:File|IO)\\.write[\\s(]\\s*', 'ruby inline write', false);
+  collect(ruby, '\\b(?:(?:File|IO)\\.write|File\\.(?:delete|unlink)|FileUtils\\.(?:rm|touch|mkdir)\\w*)[\\s(]\\s*', 'ruby inline write', false);
   collect(ruby, '\\bopen[\\s(]\\s*', 'ruby inline write', true);
 
   // perl: open(HANDLE, ">path") or open(HANDLE, ">", "path"), also >> +> +<.
@@ -689,8 +730,8 @@ function isDevSink(resolvedPath) {
 /**
  * Turn a captured word into the absolute path the shell or interpreter would use.
  *
- * path.resolve() alone treats `~/x`, `$HOME/x` and `"/etc/x"` (an inner quote kept
- * from inline code) as relative names. From the agent's own folder all of them then
+ * path.resolve() alone treats `~/x`, `$HOME/x` and a path that still has an inner
+ * quote from inline code as relative names. From the agent's own folder all of them then
  * look like files INSIDE the sandbox, so the guard allowed them (#96).
  *
  * Other variables are not expanded: their value is unknown here, and denying them

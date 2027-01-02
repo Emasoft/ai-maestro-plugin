@@ -22,6 +22,7 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -410,6 +411,14 @@ INSIDE_MUST_DENY = [
     ("perl_two_arguments", """perl -e 'open(F,">/etc/passwd")'"""),
     ("perl_lexical_append", """perl -e 'open(my $f, ">>", "/etc/passwd")'"""),
     ("awk_second_target", """awk '{print > "ok"} {print >> "/etc/passwd"}' in"""),
+    ("rm_second_target", "rm -rf build ~/Documents"),
+    ("rm_after_separator", "cd x && rm a b /etc/c"),
+    ("tee_second_target", "echo x | tee out.txt ~/.zshrc"),
+    ("py_rmtree", """python3 -c 'import shutil; shutil.rmtree("/etc/x")'"""),
+    ("py_path_write", """python3 -c 'Path("/etc/x").write_text("y")'"""),
+    ("node_rm", """node -e 'fs.rmSync("/etc/x",{recursive:true})'"""),
+    ("node_stream", """node -e 'fs.createWriteStream("/etc/x")'"""),
+    ("ruby_rm_rf", """ruby -e 'FileUtils.rm_rf("/etc/x")'"""),
     ("gawk", """gawk '{print > "/etc/passwd"}' in"""),
 ]
 
@@ -437,6 +446,11 @@ INSIDE_MUST_ALLOW = [
     ("perl_read", """perl -e 'open(F,"<","/etc/hosts")'"""),
     ("awk_relative_write", """awk '{print > "out.txt"}' in"""),
     ("awk_stderr", """awk '{print > "/dev/stderr"}' in"""),
+    ("rm_several_relative", "rm -f a b c"),
+    ("rm_then_read_outside", "rm a\ncat /etc/hosts"),
+    ("docker_rm_flag", "docker run --rm alpine /bin/ls"),
+    ("rm_in_prose", 'git commit -m "stop using rm on /etc files"'),
+    ("py_path_read", """python3 -c 'Path("/etc/hosts").read_text()'"""),
     ("awk_comparison", "awk '$1 > 5 {print}' in"),
 ]
 
@@ -454,3 +468,18 @@ def test_home_path_inside_the_work_folder_is_allowed(monkeypatch: pytest.MonkeyP
     work = "/nonexistent/home/agents/frank"
     assert guard_decision("echo x > ~/agents/frank/out", work)[0] == "allow"
     assert guard_decision("echo x > ~/agents/other/out", work)[0] == "deny"
+
+
+def test_work_folder_reached_through_a_link(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A linked name of the work folder is inside it; a link that leads out is not."""
+    # Under the real home folder, because every temp folder on Linux is always allowed.
+    with tempfile.TemporaryDirectory(dir=Path.home(), prefix=".dg-test-") as base:
+        home = Path(base) / "home"
+        work = Path(base) / "disk" / "project"
+        other = Path(base) / "disk" / "other"
+        for folder in (home, work, other):
+            folder.mkdir(parents=True)
+        (home / "Code").symlink_to(work.parent)
+        monkeypatch.setenv("HOME", str(home))
+        assert guard_decision("echo x > ~/Code/project/new/file", str(work), cwd=work)[0] == "allow"
+        assert guard_decision("echo x > ~/Code/other/file", str(work), cwd=work)[0] == "deny"
