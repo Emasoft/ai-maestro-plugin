@@ -161,7 +161,7 @@ amp-reply.sh <message-id> "<reply-message>"
 ```bash
 amp-download.sh <message-id> --all              # Download all attachments
 amp-download.sh <message-id> <attachment-id>     # Download specific attachment
-amp-download.sh <message-id> --all --dest ~/tmp  # Custom destination
+amp-download.sh <message-id> --all --dest ./attachments  # Custom destination
 ```
 
 ### amp-delete.sh — Delete a Message
