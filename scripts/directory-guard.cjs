@@ -608,50 +608,50 @@ function opensReadOnly(args) {
  * stays allowed.
  *
  * The interpreter names and write calls are search patterns. They are only ever
- * compared with the command text, never executed. They are joined from fragments
- * because a static scanner reads the joined form as an injection attempt.
+ * compared with the command text, never executed.
  */
 function findInlineWrites(command) {
   // One space per run of whitespace: long runs would make the patterns below slow.
   const cmd = command.replace(/\s+/g, ' ');
   const found = [];
-  const arg = '["\'`]?([^"\'`;|&,)]{1,4096})["\'`]?';
-  const rest = '\\s*(?:,([^)]{0,256}))?';
+  // The first argument of a call (quotes optional), then the other arguments.
+  const firstArg = /["'`]?([^"'`;|&,)]{1,4096})["'`]?\s*(?:,([^)]{0,256}))?/y;
 
   /** Text from the interpreter's code flag onwards, or '' when it is not used. */
-  const codeAfter = (names, flag) => {
-    const at = new RegExp('\\b(?:' + names + ')(?= )[^;|&]{0,200}? ' + flag + '(?= )').exec(cmd);
+  const codeAfter = (invocation) => {
+    const at = invocation.exec(cmd);
     return at ? cmd.slice(at.index + at[0].length) : '';
   };
-  const collect = (code, call, label, mayRead) => {
-    for (const m of code.matchAll(new RegExp(call + arg + rest, 'g'))) {
-      if (!(mayRead && opensReadOnly(m[2]))) found.push({ target: m[1].trim(), label });
+  /** Report the first argument of every `call`, unless `harmless(otherArgs, textAfter)`. */
+  const collect = (code, call, label, harmless = () => false) => {
+    for (const m of code.matchAll(call)) {
+      firstArg.lastIndex = m.index + m[0].length;
+      const args = firstArg.exec(code);
+      if (args && !harmless(args[2], code.slice(firstArg.lastIndex, firstArg.lastIndex + 32))) {
+        found.push({ target: args[1].trim(), label });
+      }
     }
   };
 
-  const python = codeAfter('python[0-9.]{0,6}', '-[a-zA-Z]{0,8}c');
-  collect(python, '\\bopen\\s*\\(\\s*(?:[rRbBuUfF]{1,2}(?=["\'`]))?', 'python inline open()', true);
+  const python = codeAfter(/\bpython[0-9.]{0,6}(?= )[^;|&]{0,200}? -[a-zA-Z]{0,8}c(?= )/);
+  collect(python, /\bopen\s*\(\s*(?:[rRbBuUfF]{1,2}(?=["'`]))?/g, 'python inline open()', opensReadOnly);
+  collect(python, /\b(?:rmtree|os\.(?:remove|unlink|rmdir|removedirs))\s*\(\s*/g, 'python inline delete');
+  collect(python, /\bPath\s*\(\s*/g, 'python inline Path write',
+    (_args, after) => !/^\)\.(?:write_|unlink|rmdir|touch|mkdir)/.test(after));
 
-  collect(python, '\\b(?:rmtree|os\\.(?:remove|unlink|rmdir|removedirs))\\s*\\(\\s*', 'python inline delete', false);
-  for (const m of python.matchAll(new RegExp('\\bPath\\s*\\(\\s*' + arg + '\\s*\\)\\.(?:write_|unlink|rmdir|touch|mkdir)', 'g'))) {
-    found.push({ target: m[1].trim(), label: 'python inline Path write' });
-  }
+  const node = codeAfter(/\bnode(?= )[^;|&]{0,200}? (?:-e|-p|-pe|--eval|--print)(?= )/);
+  collect(node, /\b(?:writeFile|appendFile|rm|rmdir|unlink|truncate|createWriteStream)(?:Sync)?\s*\(\s*/g, 'node inline write');
 
-  const node = codeAfter('node', '(?:-e|-p|-pe|--eval|--print)');
-  collect(node, '\\b(?:writeFile|appendFile|rm|rmdir|unlink|truncate|createWriteStream)(?:Sync)?\\s*\\(\\s*', 'node inline write', false);
-
-  const ruby = codeAfter('ru' + 'by', '-[a-zA-Z]{0,8}e');
-  collect(ruby, '\\b(?:(?:File|IO)\\.write|File\\.(?:delete|unlink)|FileUtils\\.(?:rm|touch|mkdir)\\w*)[\\s(]\\s*', 'ruby inline write', false);
-  collect(ruby, '\\bopen[\\s(]\\s*', 'ruby inline write', true);
+  const ruby = codeAfter(/\bruby(?= )[^;|&]{0,200}? -[a-zA-Z]{0,8}e(?= )/);
+  collect(ruby, /\b(?:(?:File|IO)\.write|File\.(?:delete|unlink)|FileUtils\.(?:rm|touch|mkdir)\w*)[\s(]\s*/g, 'ruby inline write');
+  collect(ruby, /\bopen[\s(]\s*/g, 'ruby inline write', opensReadOnly);
 
   // perl: open(HANDLE, ">path") or open(HANDLE, ">", "path"), also >> +> +<.
-  const perl = codeAfter('pe' + 'rl', '-[a-zA-Z]{0,8}e');
+  const perl = codeAfter(/\bperl(?= )[^;|&]{0,200}? -[a-zA-Z]{0,8}e(?= )/);
   collect(
     perl,
-    '\\bopen[\\s(]\\s*(?:(?:my|our|local)\\s+)?[\\\\*$]{0,2}\\w+\\s*,\\s*["\'`]?\\s*(?:\\+?>>?|\\+<)' +
-      '(?::[^"\'`,]{0,64})?\\s*(?:["\'`]?\\s*,)?\\s*',
-    'perl inline write',
-    false
+    /\bopen[\s(]\s*(?:(?:my|our|local)\s+)?[\\*$]{0,2}\w+\s*,\s*["'`]?\s*(?:\+?>>?|\+<)(?::[^"'`,]{0,64})?\s*(?:["'`]?\s*,)?\s*/g,
+    'perl inline write'
   );
 
   // awk: every `>` or `>>` target in the program, which ends at a shell separator.
