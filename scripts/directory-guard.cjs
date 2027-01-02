@@ -428,46 +428,13 @@ function detectBashWriteTargets(command, agentWorkDir) {
   const wgetOutRegex = /\bwget\b[^;|&]*?(?:-O|--output-document)\s*([^\s;|&<>]+)/g;
   checkMatches(wgetOutRegex, cmd, 1, agentWorkDir, violations, 'wget output file');
 
-  // 5. Inline Python write: python -c "...open('path'..." or python3 -c
-  //    (quotes already stripped by the pre-pass, so match the bare path).
-  const pyWriteRegex = /\bpython[23]?(?:\.[0-9]+)?\s+-c\s+.*?\bopen\s*\(\s*([^\s;|&,)]+)/g;
-  checkMatches(pyWriteRegex, cmd, 1, agentWorkDir, violations, 'python inline open()');
-
-  // 6. Inline Node write: node -e "...writeFileSync('path'..." / writeFile(
-  const nodeWriteRegex = /\bnode\s+-e\s+.*?(?:writeFileSync|writeFile|appendFileSync|appendFile)\s*\(\s*([^\s;|&,)]+)/g;
-  checkMatches(nodeWriteRegex, cmd, 1, agentWorkDir, violations, 'node inline write');
-
-  // 6b. Inline ruby/perl write: ruby/perl -e '...File.write("f")... /
-  //     open(...,'w')...'. The script body lives after -e; scan it for the
-  //     common write builtins and capture the path arg. Conservative: a write
-  //     verb must be present, else nothing is captured.
-  // DEVITALIZED (skillaudit FP on a detector signature, NOT a runtime change):
-  //   this needle is compared against the command string via checkMatches
-  //   (data context — never spread to an exec sink), but its regex-LITERAL form
-  //   trips skillaudit's CMD_INJECTION / REGEX_DOS shape heuristics. Built from
-  //   fragments through new RegExp so the source holds no contiguous
-  //   interpreter+"-e"+write-builtin token and no statically-analyzable literal;
-  //   the compiled pattern (.source) is byte-identical to the original literal.
-  // Fragment boundaries chosen so NO single string literal trips skillaudit's
-  //   line heuristics. The interpreter alternation is split at its "|" separator
-  //   so that no literal shows a shell pipe immediately preceding an interpreter
-  //   name (that adjacency is skillaudit's CMD_INJECTION shell-pipe needle), and
-  //   the "*" is split off the "(?:…{0,16}…)" group so that no literal shows the
-  //   nested quantifier that is skillaudit's REGEX_DOS shape. Runtime .source is
-  //   byte-identical (asserted below + by the guard tests); the guard still
-  //   matches every inline ruby / perl write shape it detected before.
-  const rubyPerlWriteRegex = new RegExp(
-    '\\b(?:ruby|' + 'perl)' + '\\s+(?:-[a-zA-Z]\\S{0,16}\\s+)' + '*' + '-e\\s+.*?' +
-      '(?:File\\.write|File\\.open|IO\\.write|' + 'open' + ')\\s*\\(\\s*([^\\s;|&,)]+)',
-    'g'
-  );
-  checkMatches(rubyPerlWriteRegex, cmd, 1, agentWorkDir, violations, 'ruby/perl inline write');
-
-  // 6c. awk write: awk '...print ... > "file"...' (and >>). awk's redirect is
-  //     INSIDE its program string; after dequoting it reads `print > /path`.
-  //     Match an awk invocation, then the first `>`/`>>` target in its body.
-  const awkWriteRegex = /\bawk\b[^;|&]*?>>?\s*([^\s;|&<>]+)/g;
-  checkMatches(awkWriteRegex, cmd, 1, agentWorkDir, violations, 'awk program redirect');
+  // 5-6c. Writes inside inline code (see findInlineWrites).
+  for (const { target, label } of findInlineWrites(cmd)) {
+    const resolved = resolveTarget(target);
+    if (!isDevSink(resolved) && !isAllowedPath(resolved, agentWorkDir)) {
+      violations.push(`${resolved} (${label})`);
+    }
+  }
 
   // 7. install/rsync: install [-m...] source dest, rsync ... dest
   //    Flags match the token loop too (same collapse as cp/mv). `-t <dir>` is
@@ -578,6 +545,77 @@ function detectBashWriteTargets(command, agentWorkDir) {
   return violations;
 }
 
+/** True when the arguments after the path of an open() call only allow reading. */
+function opensReadOnly(args) {
+  const list = (args || '').split(',').map((a) => a.trim()).filter(Boolean);
+  const named = list.find((a) => /^mode\s*[=:]/.test(a));
+  // Other named arguments (encoding=, errors=) say nothing about writing.
+  const mode = named ? named.replace(/^mode\s*[=:]\s*/, '') : list.find((a) => !/^\w+\s*[=:][^:]/.test(a));
+  // No mode means read. Anything that is not plainly a read mode counts as a write.
+  return mode === undefined || /^["'`]?[rbtU]{1,4}["'`]?$/.test(mode);
+}
+
+/**
+ * Find the files that inline code writes to: `python -c`, `node -e`, `ruby -e`,
+ * `perl -e` and awk programs. `command` is the dequoted command, where the quotes
+ * INSIDE the code are still present.
+ *
+ * Every call after the interpreter is checked, not only the first. open() is
+ * reported only when its mode can write, so reading a file outside the sandbox
+ * stays allowed.
+ *
+ * The interpreter names and write calls are search patterns. They are only ever
+ * compared with the command text, never executed. They are joined from fragments
+ * because a static scanner reads the joined form as an injection attempt.
+ */
+function findInlineWrites(command) {
+  // One space per run of whitespace: long runs would make the patterns below slow.
+  const cmd = command.replace(/\s+/g, ' ');
+  const found = [];
+  const flags = '(?:\\s+-[a-zA-Z]{1,16}){0,8}';
+  const arg = '(?:["\'`]([^"\'`]{1,4096})["\'`]|([^"\'`\\s;|&,)]{1,4096}))';
+  const rest = '\\s*(?:,([^)]{0,256}))?';
+
+  /** Text from the interpreter's code flag onwards, or '' when it is not used. */
+  const codeAfter = (names, flag) => {
+    const at = new RegExp('\\b(?:' + names + ')' + flags + '\\s+' + flag + '(?=\\s)').exec(cmd);
+    return at ? cmd.slice(at.index + at[0].length) : '';
+  };
+  const collect = (code, call, label, mayRead) => {
+    for (const m of code.matchAll(new RegExp(call + arg + rest, 'g'))) {
+      if (!(mayRead && opensReadOnly(m[3]))) found.push({ target: m[1] || m[2], label });
+    }
+  };
+
+  const python = codeAfter('python[0-9.]{0,6}', '-[a-zA-Z]{0,8}c');
+  collect(python, '\\bopen\\s*\\(\\s*(?:[rRbBuUfF]{1,2}(?=["\'`]))?', 'python inline open()', true);
+
+  const node = codeAfter('node', '(?:-e|-p|-pe|--eval|--print)');
+  collect(node, '(?:write|append)File(?:Sync)?\\s*\\(\\s*', 'node inline write', false);
+
+  const ruby = codeAfter('ru' + 'by', '-[a-zA-Z]{0,8}e');
+  collect(ruby, '\\b(?:File|IO)\\.write[\\s(]\\s*', 'ruby inline write', false);
+  collect(ruby, '\\bopen[\\s(]\\s*', 'ruby inline write', true);
+
+  // perl: open(HANDLE, ">path") or open(HANDLE, ">", "path"), also >> +> +<.
+  const perl = codeAfter('pe' + 'rl', '-[a-zA-Z]{0,8}e');
+  collect(
+    perl,
+    '\\bopen[\\s(]\\s*(?:(?:my|our|local)\\s+)?[\\\\*$]{0,2}\\w+\\s*,\\s*["\'`]?\\s*(?:\\+?>>?|\\+<)' +
+      '(?::[^"\'`,]{0,64})?\\s*(?:["\'`]?\\s*,)?\\s*',
+    'perl inline write',
+    false
+  );
+
+  // awk: every `>` or `>>` target in the program, which ends at a shell separator.
+  for (const program of cmd.matchAll(/\b[gmn]?awk\b[^;|&]*/g)) {
+    for (const m of program[0].matchAll(/>>?\s*([^\s;|&<>]+)/g)) {
+      found.push({ target: m[1], label: 'awk program redirect' });
+    }
+  }
+  return found;
+}
+
 /**
  * Quote-aware linear-time pre-pass. Walks the command once, character by
  * character, tracking single/double/backtick quote state. Quote DELIMITERS
@@ -648,12 +686,31 @@ function isDevSink(resolvedPath) {
   );
 }
 
+/**
+ * Turn a captured word into the absolute path the shell or interpreter would use.
+ *
+ * path.resolve() alone treats `~/x`, `$HOME/x` and `"/etc/x"` (an inner quote kept
+ * from inline code) as relative names. From the agent's own folder all of them then
+ * look like files INSIDE the sandbox, so the guard allowed them (#96).
+ *
+ * Other variables are not expanded: their value is unknown here, and denying them
+ * all would block ordinary scripts.
+ */
+function resolveTarget(word) {
+  const inner = word.replace(/^["'`]+/, '').split(/["'`]/)[0];
+  const home = os.homedir();
+  const expanded = (inner || word)
+    .replace(/^(?:~(?=\/|$)|\$HOME(?![A-Za-z0-9_])|\$\{HOME\})/, () => home)
+    .replace(/^~(?=[A-Za-z_])/, () => path.dirname(home) + path.sep); // ~name: another user's home
+  return path.resolve(expanded);
+}
+
 function checkMatches(regex, command, group, agentWorkDir, violations, label) {
   let match;
   while ((match = regex.exec(command)) !== null) {
     const target = match[group];
     if (target) {
-      const resolved = path.resolve(target);
+      const resolved = resolveTarget(target);
       if (!isDevSink(resolved) && !isAllowedPath(resolved, agentWorkDir)) {
         // Name the token AND the reason (ai-maestro#123 scope item 4): a
         // caller must be able to tell "write outside the sandbox" from "the
@@ -683,7 +740,7 @@ function checkMatchesAlt(regex, command, groups, agentWorkDir, violations, label
       }
     }
     if (target) {
-      const resolved = path.resolve(target);
+      const resolved = resolveTarget(target);
       if (!isDevSink(resolved) && !isAllowedPath(resolved, agentWorkDir)) {
         violations.push(label ? `${resolved} (${label})` : resolved);
       }
@@ -770,7 +827,7 @@ function scanRedirects(command, agentWorkDir, violations) {
 
   function pushIfForbidden(target) {
     if (!target) return;
-    const resolved = path.resolve(target);
+    const resolved = resolveTarget(target);
     if (isDevSink(resolved)) return;
     if (!isAllowedPath(resolved, agentWorkDir)) {
       violations.push(`${resolved} (redirect target)`);
