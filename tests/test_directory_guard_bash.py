@@ -521,7 +521,7 @@ def linked_work() -> Iterator[Path]:
         (work / "up").symlink_to("sub/a/b")
         (work / "out").symlink_to(other)
         (work / "relative_out").symlink_to("../other")
-        (work / "deepout").symlink_to(other / "deep")
+        (work / "deep_out").symlink_to(other / "deep")
         (work / "dangling").symlink_to(other / "not-there.txt")
         (work / "chain").symlink_to("out")
         (work / "loop").symlink_to("loop")
@@ -534,7 +534,7 @@ LINKS_MUST_DENY = [
     ("relative_link", "echo a > relative_out/x.txt"),
     ("link_to_a_link", "echo a > chain/x.txt"),
     ("missing_file_behind_a_link", "echo a > dangling"),
-    ("parent_of_a_link", "echo a > deepout/../x"),
+    ("parent_of_a_link", "echo a > deep_out/../x"),
     ("parent_of_a_link_by_name", "echo a > up/../../x"),
     ("rm_behind_a_link", "rm out/x.txt"),
     ("rm_link_with_slash", "rm -rf out/"),
@@ -576,7 +576,7 @@ def test_harmless_use_of_a_link_is_allowed(command: str, linked_work: Path) -> N
         ("out/a.txt", "deny"),
         ("out/new/a.txt", "deny"),
         ("dangling", "deny"),
-        ("deepout/../a.txt", "deny"),
+        ("deep_out/../a.txt", "deny"),
         ("up/../../a.txt", "deny"),
     ],
 )
