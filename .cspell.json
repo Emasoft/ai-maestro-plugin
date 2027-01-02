@@ -40,6 +40,7 @@
     "blocks",
     "bypassable",
     "caplog",
+    "capsys",
     "Centralised",
     "checkov",
     "cjwc",

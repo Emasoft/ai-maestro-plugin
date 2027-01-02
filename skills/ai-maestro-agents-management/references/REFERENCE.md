@@ -519,8 +519,7 @@ claude mcp add --scope local --transport http <name> <url>
 claude mcp add --scope local --transport stdio --env API_KEY=xxx myserver -- npx my-mcp-server
 claude mcp add --scope local --transport http --header "Authorization: Bearer token" myapi https://api.example.com/mcp
 
-# User-scoped / project-scoped
-claude mcp add --scope user --transport http github https://api.githubcopilot.com/mcp/
+# Project-scoped
 claude mcp add --scope project --transport http shared-api https://api.company.com/mcp
 
 # List / get / remove
@@ -531,6 +530,9 @@ claude mcp remove <name>
 # Add from JSON
 claude mcp add-json <name> '{"type":"http","url":"https://api.example.com/mcp"}'
 ```
+
+Do not add a server at user scope from an agent: that changes every project on the
+host, and it is the human's choice.
 
 Storage: user-scoped in `~/.claude.json` top-level, local-scoped in `~/.claude.json` under `projects[path]`, project-scoped in `.mcp.json`.
 
@@ -546,11 +548,12 @@ aimaestro-agent.sh plugin enable my-api lsp-plugin-name
 
 ## 24. Standalone Elements
 
-Skills, agents, rules, commands can be installed as standalone files:
+Skills, agents, rules, commands can be installed as standalone files. Run these in the
+agent's own working folder:
 
 ```bash
 # Skills — folder with SKILL.md
-mkdir -p ~/.claude/skills/my-skill && cat > ~/.claude/skills/my-skill/SKILL.md << 'EOF'
+mkdir -p .claude/skills/my-skill && cat > .claude/skills/my-skill/SKILL.md << 'EOF'
 ---
 description: My custom skill
 ---
@@ -559,7 +562,7 @@ Instructions here...
 EOF
 
 # Agents — .md files
-cat > ~/.claude/agents/my-agent.md << 'EOF'
+mkdir -p .claude/agents && cat > .claude/agents/my-agent.md << 'EOF'
 ---
 name: my-agent
 description: Custom agent persona
@@ -568,13 +571,13 @@ You are a specialized agent...
 EOF
 
 # Rules — .md files
-cat > ~/.claude/rules/my-rule.md << 'EOF'
+mkdir -p .claude/rules && cat > .claude/rules/my-rule.md << 'EOF'
 # My Rule
 Always follow this convention...
 EOF
 
 # Commands — .md files (trigger with /command-name)
-cat > ~/.claude/commands/my-command.md << 'EOF'
+mkdir -p .claude/commands && cat > .claude/commands/my-command.md << 'EOF'
 ---
 description: My custom command
 ---
@@ -582,7 +585,8 @@ Execute this when the user runs /my-command...
 EOF
 ```
 
-User-scoped: `~/.claude/`. Local-scoped: `.claude/`. Local overrides user-level.
+Files in `~/.claude/` are user-scoped and load in every project on the host. Leave
+that scope to the human. Files in `.claude/` override them.
 
 ## 25. Session Management
 

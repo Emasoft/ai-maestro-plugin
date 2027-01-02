@@ -1,8 +1,8 @@
 ---
 name: prrd-lib-atomicity-and-locking
-description: "why is write_prrd not a simple write_text / the PRRD came back half empty after a crash / a failed write destroyed the rules file / is my atomicity test actually testing anything / os.replace across filesystems / why must the temp file be a sibling / two writers edit the PRRD concurrently / lost update last writer wins on PRRD / prrd_lock protocol mkdir lockdir / prrdgrep and prrd-edit interop / where do the lock constants come from"
+description: "why is write_prrd not a simple write_text / the PRRD came back half empty after a crash / a failed write destroyed the rules file / is my atomicity test actually testing anything / os.replace across filesystems / why must the temp file be a sibling / two writers edit the PRRD concurrently / lost update last writer wins on PRRD / prrd_lock protocol mkdir lockdir / prrdgrep and prrd-edit interop / where do the lock constants come from / a new PRRD or design file stays untracked in git / the script says it was written but not staged / prrd-edit exits with code 5"
 ocd: 2026-08-05
-lmd: 2026-08-29
+lmd: 2027-01-02
 metadata:
   node_type: memory
   type: project
@@ -68,6 +68,18 @@ op's WHOLE parse→write (as prrd-edit.py does): serialising only the write stil
 updates, because both editors parse the same base and the last full re-emission drops the
 other's rule. `write_prrd` also takes the lock re-entrantly for direct library callers.
 Real-process race + blocked-writer tests: `tests/test_prrd_write_lock.py`.
+
+
+^ATOM-4R12-WU38 [desc: "design scripts git add each file they write; the add runs under prrd_lock so its timeouts must stay below the 20 s lock wait; ignored folders only warn (#81)", keywords: PRRD.md_stays_untracked_for_days design_files_never_git_added new_design_file_shows_as_untracked_in_git_status gitkeep_files_not_staged why_does_stage_in_git_time_out_after_6_seconds prrd_lock_timed_out_while_git_add_was_slow design_folder_is_gitignored_so_it_was_written_but_not_staged prrd-edit_exit_code_5 approved_card_keeps_the_old_column_in_the_index git_mv_stages_the_old_content should_a_script_force_add_an_ignored_design_folder, ocd: 2027-01-02, lmd: 2027-01-02]
+
+Every script that writes a file under `design/` stages that exact file with `prrd_lib.stage_in_git` (#81): `write_prrd`, `get-prrd.py --init`, `prrd-edit.py propose`, `bootstrap_design.py` and the approval moves. Before, a new PRRD could stay untracked for days, and git cannot recover an untracked file.
+
+- **Staging runs while `prrd_lock` is held**, so its three git calls together must stay below the 20 s that another writer waits. Each call has a 6 s timeout for that reason.
+- **An ignored path gets a warning, never a forced add.** LOCAL design folders are ignored on purpose, and forcing the add would publish them.
+- **Approving a tracked card needs the extra add**: `git mv` moves the OLD index entry, so the new `column:` text would stay unstaged.
+- **Exit 5** means that the file was written but not staged.
+
+Tests: `tests/test_design_files_are_staged.py`.
 
 ## Governed by
 - [[architecture]] — the functionality hub this component sits under (its `## Applies to`

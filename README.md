@@ -43,6 +43,11 @@ as a plugin dependency, so it is present wherever CORE is); recall degrades to p
 grep without it. Most messaging features also require a running AI Maestro
 server on `http://localhost:23000`.
 
+Installing this plugin also installs **dev-browser**. That is intended: AI Maestro's
+live-site preview and UI scenario tests use it. The pinned version is an older one
+without the `dev-browser` command, so install that command separately if you need it
+([#91](https://github.com/Emasoft/ai-maestro-plugin/issues/91)).
+
 Since Claude Code 2.1.273, plugin and marketplace git clones leave Git LFS files as pointer stubs; this plugin stores no binaries via LFS (its optional `memgrep` installer fetches from GitHub releases), so no LFS checkout step is needed.
 
 ## Usage
