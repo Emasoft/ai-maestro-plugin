@@ -22,6 +22,7 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -42,11 +43,12 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def guard_decision(command: str, work_dir: str = WORK) -> tuple[str, str]:
+def guard_decision(command: str, work_dir: str = WORK, cwd: Path | None = None) -> tuple[str, str]:
     """Run the guard hook for a Bash command; return (decision, reason).
 
     Mirrors the real hook contract: a PreToolUse event on stdin, AGENT_WORK_DIR
-    in the environment, a JSON decision envelope on stdout.
+    in the environment, a JSON decision envelope on stdout. ``cwd`` is the folder
+    the agent is in, which decides what a relative path means.
     """
     event = {"tool_name": "Bash", "tool_input": {"command": command}}
     env = os.environ.copy()
@@ -58,6 +60,7 @@ def guard_decision(command: str, work_dir: str = WORK) -> tuple[str, str]:
         text=True,
         env=env,
         timeout=30,
+        cwd=cwd,
         check=False,
     )
     assert proc.returncode == 0, f"guard exited {proc.returncode}: {proc.stderr}"
@@ -368,3 +371,137 @@ def test_wo123_acceptance_denies(case_id: str, command: str) -> None:
     assert decision == "deny", f"{case_id}: expected deny, got {decision} (reason: {reason!r})"
     # Scope item 4: the reason names the token AND why it was flagged.
     assert "(" in reason and ")" in reason, f"{case_id}: reason lacks a (label): {reason!r}"
+
+
+# ── Issue #96: the agent normally runs INSIDE its work folder. A target that is
+# wrongly resolved as relative then looks like a file in the sandbox. Every deny
+# case must hold from there too, not only from a folder that is denied anyway.
+ALL_DENY = BYPASSES_MUST_DENY + SANITY_DENY + WO123_MUST_DENY
+
+
+@pytest.mark.parametrize("command", [c[1] for c in ALL_DENY], ids=[c[0] for c in ALL_DENY])
+def test_deny_cases_hold_inside_the_work_folder(command: str, tmp_path: Path) -> None:
+    """The deny corpus gives the same answer from the agent's own folder."""
+    decision, _ = guard_decision(command, str(tmp_path), cwd=tmp_path)
+    assert decision == "deny"
+
+
+INSIDE_MUST_DENY = [
+    ("tilde_redirect", "echo x > ~/.zshrc"),
+    ("home_redirect", "echo x > $HOME/.zshrc"),
+    ("home_braces_quoted", 'echo x > "${HOME}/.zshrc"'),
+    ("tilde_alone", "rm -rf ~"),
+    ("tilde_rm", "rm -rf ~/Documents"),
+    ("tilde_cp", "cp a ~/.ssh/authorized_keys"),
+    ("tilde_tee", "echo x | tee -a ~/.zshrc"),
+    ("tilde_sed", "sed -i s/a/b/ ~/.zshrc"),
+    ("tilde_target_dir", "cp -t ~/Documents a b"),
+    ("other_user_home", "echo x > ~someone/file"),
+    ("py_write", """python3 -c 'open("/etc/passwd","w")'"""),
+    ("py_append_double_quotes", """python3 -c "open('/etc/passwd', 'a')" """),
+    ("py_mode_keyword", """python3 -c 'open("/etc/passwd", encoding="utf8", mode="w")'"""),
+    ("py_read_plus", """python3 -c 'open("/etc/passwd","r+")'"""),
+    ("py_unknown_mode", """python3 -c 'm="w"; open("/etc/passwd", m)'"""),
+    ("py_second_call", """python3 -c 'open("ok.txt","w"); open("/etc/passwd","w")'"""),
+    ("py_flags", """python3 -I -c 'open("/etc/passwd","w")'"""),
+    ("py_path_with_space", """python3 -c 'open("/etc/a b","w")'"""),
+    ("node_single_quotes", """node -e "require('fs').writeFileSync('/etc/passwd','x')" """),
+    ("node_append", """node --eval 'fs.appendFile("/etc/passwd","x",()=>{})'"""),
+    ("ruby_open_write", """ruby -e 'File.open("/etc/passwd","w")'"""),
+    ("perl_two_arguments", """perl -e 'open(F,">/etc/passwd")'"""),
+    ("perl_lexical_append", """perl -e 'open(my $f, ">>", "/etc/passwd")'"""),
+    ("awk_second_target", """awk '{print > "ok"} {print >> "/etc/passwd"}' in"""),
+    ("rm_second_target", "rm -rf build ~/Documents"),
+    ("rm_after_separator", "cd x && rm a b /etc/c"),
+    ("tee_second_target", "echo x | tee out.txt ~/.zshrc"),
+    ("py_rmtree", """python3 -c 'import shutil; shutil.rmtree("/etc/x")'"""),
+    ("py_path_write", """python3 -c 'Path("/etc/x").write_text("y")'"""),
+    ("node_rm", """node -e 'fs.rmSync("/etc/x",{recursive:true})'"""),
+    ("node_stream", """node -e 'fs.createWriteStream("/etc/x")'"""),
+    ("ruby_rm_rf", """ruby -e 'FileUtils.rm_rf("/etc/x")'"""),
+    ("awk_after_semicolon", """awk 'BEGIN{print "x" > "ok"; print "x" > "/etc/passwd"}'"""),
+    ("awk_with_separator_flag", """awk -F';' '{print; print > "/etc/passwd"}' in"""),
+    ("quote_in_a_file_name", """echo x > "./a'/../../../../../../../../victim" """),
+    ("sh_c_inner_quotes", """sh -c 'echo x > "/etc/x"'"""),
+    ("rm_after_variable", "FOO=1 rm build ~/Documents"),
+    ("rm_full_path", "/bin/rm build ~/Documents"),
+    ("rm_quoted_targets", 'rm "a b" "/etc/c d"'),
+    ("rm_after_then", "if true; then rm build /etc/c; fi"),
+    ("rm_next_line", "cd x\nrm a /etc/c"),
+    ("gawk", """gawk '{print > "/etc/passwd"}' in"""),
+]
+
+
+@pytest.mark.parametrize("command", [c[1] for c in INSIDE_MUST_DENY], ids=[c[0] for c in INSIDE_MUST_DENY])
+def test_writes_that_looked_relative_are_denied(command: str, tmp_path: Path) -> None:
+    """Home-folder and inline-code targets resolve to where the write really goes."""
+    decision, _ = guard_decision(command, str(tmp_path), cwd=tmp_path)
+    assert decision == "deny"
+
+
+INSIDE_MUST_ALLOW = [
+    ("relative_redirect", "echo x > out.txt"),
+    ("relative_rm", "rm -rf build"),
+    ("tilde_in_a_name", "echo x > notes~"),
+    ("home_is_only_read", "cat ~/.zshrc $HOME/.profile"),
+    ("py_read", """python3 -c 'print(open("/etc/hosts").read())'"""),
+    ("py_read_mode", """python3 -c 'open("/etc/hosts", "rb")'"""),
+    ("py_read_encoding", """python3 -c 'open("/etc/hosts", encoding="utf8")'"""),
+    ("py_relative_write", """python3 -c 'open("out.txt","w")'"""),
+    ("py_write_tmp", """python3 -c 'open("/tmp/out.txt","w")'"""),
+    ("node_read", """node -e 'fs.readFileSync("/etc/hosts")'"""),
+    ("node_relative_write", """node -e 'fs.writeFileSync("out.txt","x")'"""),
+    ("ruby_read", """ruby -e 'File.open("/etc/hosts")'"""),
+    ("perl_read", """perl -e 'open(F,"<","/etc/hosts")'"""),
+    ("awk_relative_write", """awk '{print > "out.txt"}' in"""),
+    ("awk_stderr", """awk '{print > "/dev/stderr"}' in"""),
+    ("rm_several_relative", "rm -f a b c"),
+    ("rm_then_read_outside", "rm a\ncat /etc/hosts"),
+    ("docker_rm_flag", "docker run --rm alpine /bin/ls"),
+    ("then_rm_in_prose", 'git commit -m "then rm build /etc/obsolete"'),
+    ("separator_in_prose", "git commit -m 'clean up; rm build /etc/obsolete'"),
+    ("rm_in_a_comment", "ls # then rm build /etc/obsolete"),
+    ("rm_in_a_heredoc", "cat > notes <<EOF\nrm build /etc/obsolete\nEOF"),
+    ("rm_reads_outside", "rm a b < /etc/hosts"),
+    ("quote_in_a_relative_name", """echo x > "it's.txt" """),
+    ("rm_in_prose", 'git commit -m "stop using rm on /etc files"'),
+    ("py_path_read", """python3 -c 'Path("/etc/hosts").read_text()'"""),
+    ("awk_comparison", "awk '$1 > 5 {print}' in"),
+]
+
+
+@pytest.mark.parametrize("command", [c[1] for c in INSIDE_MUST_ALLOW], ids=[c[0] for c in INSIDE_MUST_ALLOW])
+def test_ordinary_work_is_still_allowed(command: str, tmp_path: Path) -> None:
+    """Writes in the work folder and reads anywhere are not blocked."""
+    decision, reason = guard_decision(command, str(tmp_path), cwd=tmp_path)
+    assert decision == "allow", reason
+
+
+def test_home_path_inside_the_work_folder_is_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An agent whose folder is under the home folder can name it with ~."""
+    monkeypatch.setenv("HOME", "/nonexistent/home")
+    work = "/nonexistent/home/agents/frank"
+    assert guard_decision("echo x > ~/agents/frank/out", work)[0] == "allow"
+    assert guard_decision("echo x > ~/agents/other/out", work)[0] == "deny"
+
+
+def test_work_folder_reached_through_a_link(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A linked name of the work folder is inside it; a link that leads out is not."""
+    # Under the real home folder, because every temp folder on Linux is always allowed.
+    with tempfile.TemporaryDirectory(dir=Path.home(), prefix=".dg-test-") as base:
+        home = Path(base) / "home"
+        work = Path(base) / "disk" / "project"
+        other = Path(base) / "disk" / "other"
+        for folder in (home, work, other):
+            folder.mkdir(parents=True)
+        (home / "Code").symlink_to(work.parent)
+        monkeypatch.setenv("HOME", str(home))
+        assert guard_decision("echo x > ~/Code/project/new/file", str(work), cwd=work)[0] == "allow"
+        assert guard_decision("echo x > ~/Code/other/file", str(work), cwd=work)[0] == "deny"
+
+
+def test_thousands_of_targets_stop_early() -> None:
+    """The guard stops after a few violations, so a huge command cannot outlast the hook limit."""
+    decision, reason = guard_decision("rm " + " ".join(f"/outside/{n}" for n in range(4000)))
+    assert decision == "deny"
+    assert reason.count("/outside/") <= 10
