@@ -5,6 +5,15 @@ inter-agent messaging, AID Ed25519 identity, governance, kanban, the universal
 PRRD/TRDD/Kanban workflow every role plugin inherits, and the `memgrep`
 markdown-recall engine hosted for the ecosystem.
 
+## Setup after a fresh clone
+
+```bash
+uv sync --extra dev        # test and lint tools; plain `uv sync` leaves them out
+uv run pytest tests/ -q    # full test suite
+```
+
+Node must be installed: without it, the directory guard tests are skipped.
+
 ## PROACTIVE MEMORY CONTRACT (wiki-memory — adopt the janitor's global system)
 
 This project USES the janitor's global wiki-memory system. Do NOT use any
