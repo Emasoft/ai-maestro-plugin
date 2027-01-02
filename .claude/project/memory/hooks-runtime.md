@@ -109,6 +109,10 @@ Inline `open()` is judged by its mode: no mode or a plain read mode is allowed, 
 
 Since #99 a `cd`, `pushd` or `popd` earlier in the line moves the relative targets after it; a subshell keeps its `cd` to itself. The starting folder still counts, because a `cd` can fail. What runs elsewhere is judged by its real program, never by the text patterns: in another folder every relative word looks forbidden, so `npm install a b` or a commit message with `rm` in it would be denied.
 
+A shell started after the `cd` counts as moved too. `cd -P link/..` goes up from where the link leads. When a later `cd` may not take effect (missing folder, pipe, `&`, after `&&` or `||`), the forbidden one of the two folders counts.
+
+In a test, `../x` from `tmp_path` proves nothing on Linux: pytest folders are under `/tmp`, which is always allowed. Use the `linked_work` fixture.
+
 Not covered: a folder named by a variable, other shell variables, a script fed to a shell through a heredoc, and code run from files. The guard is a best-effort second layer.
 
 

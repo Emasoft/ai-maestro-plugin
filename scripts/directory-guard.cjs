@@ -956,6 +956,7 @@ function splitCommands(command, { folder: startFolder, agentWorkDir }) {
   let shell = { folder: startFolder, previous: startFolder, pushed: null };
   let partStart = 0;
   let commandStart = 0;
+  let operatorBefore = ''; // what separates the last command from the next one
   // Thousands of `cd a` would build paths too long to check in the time of the hook.
   const MAX_MOVES = 200;
   let moves = 0;
@@ -987,7 +988,13 @@ function splitCommands(command, { folder: startFolder, agentWorkDir }) {
     skipNext = false;
     if (words.length > 0) {
       commands.push({ words, folder: shell.folder, text: src.slice(commandStart, at) });
-      const next = shellAfter(words, shell, agentWorkDir);
+      const operator = /^(?:&&|\|\||[\s\S]?)/.exec(src.slice(at, at + 2))[0];
+      // A `cd` in a pipe or in the background moves only its own subshell, and one after
+      // `&&` or `||` may not run. What follows with `&&` runs only if the `cd` worked.
+      const mayNotMove = /^(?:\|\|?|&)$/.test(operator) || (/^(?:&&|\|\|?)$/.test(operatorBefore) && operator !== '&&');
+      operatorBefore = operator;
+      let next = shellAfter(words, shell, agentWorkDir);
+      if (next !== shell && mayNotMove && !isAllowedPath(shell.folder, agentWorkDir)) next = shell;
       if (next !== shell && ++moves > MAX_MOVES) tooManyMoves = true;
       else moveTo(next, at);
     }

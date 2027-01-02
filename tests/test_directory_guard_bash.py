@@ -710,6 +710,10 @@ def test_cd_that_fails(linked_work: Path) -> None:
     for command in (
         "cd nope; rm a ../zz",
         "cd ../other; cd /tmp/dg-missing; echo a > zz",
+        "cd ../other; cd /tmp | cat; echo a > zz",
+        "cd ../other; cd /tmp & echo a > zz",
+        "cd ../other; false && cd /tmp; echo a > zz",
+        "cd ../other; true || cd /tmp; echo a > zz",
         "cd ../other; cd sub-missing; cd /tmp/dg-missing; rm zz",
     ):
         assert guard_decision(command, str(linked_work), cwd=linked_work)[0] == "deny", command
@@ -733,6 +737,7 @@ CD_MUST_ALLOW = [
     ("substitution_keeps_its_cd", "x=$(cd /etc && pwd); echo $x > a"),
     ("back_with_oldpwd", 'cd /etc && ls; cd "$OLDPWD" && echo a > notes.txt'),
     ("back_with_dash", "cd /etc && ls; cd - && rm a"),
+    ("back_in_one_chain", "cd /etc && ls && cd - && rm a"),
     ("back_with_popd", "pushd /etc; ls; popd; echo a > x"),
     ("back_by_name", "cd /etc && ls; cd WORK/sub && echo a > x"),
     ("absolute_target_in_temp", "cd /etc && cat hosts > /tmp/readme.txt"),
