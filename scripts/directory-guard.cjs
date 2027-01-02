@@ -172,26 +172,12 @@ function evaluateAccess(event) {
 
     // Resolve symlinks to prevent symlink-escape attacks:
     // Agent creates symlink inside sandbox pointing outside → path.resolve() sees
-    // it as inside, but actual write goes outside. realpathSync() follows symlinks.
-    let resolved;
-    try {
-      const fs = require('fs');
-      // If file exists, resolve symlinks. If not, resolve the parent dir's symlinks.
-      if (fs.existsSync(filePath)) {
-        resolved = fs.realpathSync(filePath);
-      } else {
-        const dir = path.dirname(filePath);
-        const base = path.basename(filePath);
-        const realDir = fs.existsSync(dir) ? fs.realpathSync(dir) : path.resolve(dir);
-        resolved = path.join(realDir, base);
-      }
-    } catch {
-      resolved = path.resolve(filePath);
-    }
-
-    if (!isAllowedPath(resolved, agentWorkDir)) {
+    // it as inside, but actual write goes outside. isAllowedPath() follows symlinks,
+    // also when the file or its folder does not exist yet (#98).
+    const target = resolveTarget(filePath);
+    if (!isAllowedPath(target, agentWorkDir)) {
       return denyDecision(
-        `Directory guard: write to "${resolved}" blocked. Agent can only write to ${agentWorkDir} or /tmp/.`
+        `Directory guard: write to "${realPathOf(target)}" blocked. Agent can only write to ${agentWorkDir} or /tmp/.`
       );
     }
     return allowDecision();
@@ -264,28 +250,49 @@ function isAiMaestroAgentContext() {
 // Path allowlist
 // ============================================================================
 
-function isAllowedPath(resolvedPath, agentWorkDir) {
+/**
+ * True when a write to `target`, an absolute path, lands in one of the agent's folders.
+ *
+ * Real places are compared, not names. So a link that leads OUT of the work folder is
+ * outside (#98), and the work folder reached by another name, such as ~/Code/x when
+ * ~/Code is a link to another disk, is inside (#96).
+ *
+ * `onLinkItself` is for calls that act on the last name and not on what it links to,
+ * such as `rm link`.
+ */
+function isAllowedPath(target, agentWorkDir, onLinkItself = false) {
+  // `link/../x` has two meanings: the system follows the link first, and programs that
+  // tidy the path first do not. Both must be allowed.
+  const tidied = path.resolve(target);
+  if (target.includes('..') && tidied !== target && !isAllowedPath(tidied, agentWorkDir, onLinkItself)) {
+    return false;
+  }
+
   const home = os.homedir();
+  const resolvedPath = onLinkItself ? placeOf(target) : realPathOf(target);
+  const workDir = realPathOf(agentWorkDir);
 
   // 1. Inside agent's own directory
-  if (isUnder(resolvedPath, agentWorkDir)) {
+  if (isUnder(resolvedPath, workDir)) {
     return true;
   }
 
   // 2. /tmp/ and /private/tmp/ (macOS)
-  if (isUnder(resolvedPath, '/tmp') || isUnder(resolvedPath, '/private/tmp')) {
+  if (isUnder(resolvedPath, realPathOf('/tmp')) || isUnder(resolvedPath, '/private/tmp')) {
     return true;
   }
 
   // 3. Agent's own .claude/ config inside workDir (redundant with #1 but explicit)
-  if (isUnder(resolvedPath, path.join(agentWorkDir, '.claude'))) {
+  if (isUnder(resolvedPath, path.join(workDir, '.claude'))) {
     return true;
   }
 
   // 4. Agent's own AMP messaging directory (keyed by agent folder name, not CWD)
   const agentName = path.basename(agentWorkDir);
   const ampDir = path.join(home, '.agent-messaging', 'agents', agentName);
-  if (isUnder(resolvedPath, ampDir)) {
+  // placeOf() here and in #5: if the agent swaps its own folder for a link, the place
+  // the link leads to does not become allowed.
+  if (isUnder(resolvedPath, placeOf(ampDir))) {
     return true;
   }
 
@@ -295,14 +302,7 @@ function isAllowedPath(resolvedPath, agentWorkDir) {
   //    non-alphanumeric char in the absolute path with "-". Each agent only
   //    matches its own slot, so cross-agent contamination is still blocked.
   const projectDir = path.join(home, '.claude', 'projects', encodeProjectPath(agentWorkDir));
-  if (isUnder(resolvedPath, projectDir)) {
-    return true;
-  }
-
-  // 6. The work folder reached by another name, such as ~/Code/x when ~/Code is a
-  //    link to another disk (#96). Real paths are compared on both sides, so a
-  //    link that leads OUT of the work folder does not pass here.
-  if (isUnder(realPathOf(resolvedPath), realPathOf(agentWorkDir))) {
+  if (isUnder(resolvedPath, placeOf(projectDir))) {
     return true;
   }
 
@@ -310,21 +310,77 @@ function isAllowedPath(resolvedPath, agentWorkDir) {
   return false;
 }
 
-/** The path with links resolved. Parts that do not exist yet are kept as they are. */
-function realPathOf(absPath) {
-  const fs = require('fs');
-  let head = absPath;
-  let tail = '';
-  for (;;) {
+// Names already looked up, and paths already resolved. One command can name the same
+// folder thousands of times, and the hook has 3 seconds.
+const knownEntries = new Map();
+const knownRealPaths = new Map();
+
+/** What is at `absPath`: `exists`, and `link`, which is where it points when it is a link. */
+function lookUp(absPath) {
+  let entry = knownEntries.get(absPath);
+  if (!entry) {
+    const fs = require('fs');
     try {
-      return path.join(fs.realpathSync(head), tail);
+      const stat = fs.lstatSync(absPath, { throwIfNoEntry: false });
+      entry = { exists: Boolean(stat), link: stat?.isSymbolicLink() ? fs.readlinkSync(absPath) : null };
     } catch {
-      const parent = path.dirname(head);
-      if (parent === head) return absPath;
-      tail = path.join(path.basename(head), tail);
-      head = parent;
+      entry = { exists: false, link: null }; // not readable, so nothing behind it can be written
     }
+    knownEntries.set(absPath, entry);
   }
+  return entry;
+}
+
+/**
+ * The absolute path with links resolved, one name at a time, as the system does it.
+ * Parts that do not exist yet are kept as they are. fs.realpathSync() cannot be used:
+ * it fails on a link to a file that does not exist yet, and a write creates that file.
+ */
+function realPathOf(absPath) {
+  let real = knownRealPaths.get(absPath);
+  if (real === undefined) {
+    real = followLinks(absPath);
+    knownRealPaths.set(absPath, real);
+  }
+  return real;
+}
+
+/** The work of realPathOf, without its memory. */
+function followLinks(absPath) {
+  const separators = path.sep === '/' ? /\/+/ : /[\\/]+/;
+  const { root } = path.parse(absPath);
+  const names = absPath.slice(root.length).split(separators).reverse();
+  let real = root;
+  let linksLeft = 40; // more than the system follows, so what is left cannot be written to
+  while (names.length > 0) {
+    const name = names.pop();
+    if (name === '' || name === '.') continue;
+    if (name === '..') {
+      real = path.dirname(real);
+      continue;
+    }
+    const next = path.join(real, name);
+    const { exists, link } = lookUp(next);
+    // Nothing below a missing name can be a link. Stopping here also keeps a path with
+    // thousands of made-up folders fast.
+    if (!exists) return path.join(next, names.reverse().join(path.sep));
+    if (link === null || linksLeft === 0) {
+      real = next;
+      continue;
+    }
+    linksLeft--;
+    const linkRoot = path.parse(link).root;
+    if (linkRoot) real = linkRoot;
+    names.push(...link.slice(linkRoot.length).split(separators).reverse());
+  }
+  return real;
+}
+
+/** Like realPathOf, but a link in the last place is not followed: where the name itself is. */
+function placeOf(absPath) {
+  // `link/` means the folder that the link leads to.
+  if (/[\\/]$/.test(absPath)) return realPathOf(absPath);
+  return path.join(realPathOf(path.dirname(absPath)), path.basename(absPath));
 }
 
 /**
@@ -477,25 +533,12 @@ function detectBashWriteTargets(command, agentWorkDir) {
 
   // 10. rm/rmdir: rm [-rf] path (destructive, not write, but equally dangerous)
   const rmRegex = /\b(?:rm|rmdir)(?:\s+-[a-zA-Z]{1,16})*\s+([^\s;|&<>]+)/g;
-  checkMatches(rmRegex, cmd, 1, agentWorkDir, violations, 'rm/rmdir target');
+  checkMatches(rmRegex, cmd, 1, agentWorkDir, violations, 'rm/rmdir target', true);
 
   // 10b. rm, rmdir and tee take several targets, and #2/#10 see only the first.
   //      awk programs can hold `;` and `|`, where the scan of the dequoted text stops.
   //      Both need the real commands and words, so that quoted prose stays out.
-  for (const [name, ...args] of splitCommands(command)) {
-    const program = path.basename(name);
-    if (/^(?:rm|rmdir|tee)$/.test(program)) {
-      for (const word of args) {
-        if (!word.startsWith('-')) checkTarget(word, agentWorkDir, violations, `${program} target`);
-      }
-    } else if (/^[gmn]?awk$/.test(program)) {
-      for (const code of args) {
-        for (const m of code.matchAll(/>>?\s*(?:"([^"]+)"|([^\s;|&<>"]+))/g)) {
-          checkTarget(m[1] || m[2], agentWorkDir, violations, 'awk program redirect');
-        }
-      }
-    }
-  }
+  checkCommandWords(command, agentWorkDir, violations);
 
   // 11. chmod/chown: targeting files outside sandbox
   //     Flags match the token loop too (same collapse as cp/mv).
@@ -586,6 +629,57 @@ function detectBashWriteTargets(command, agentWorkDir) {
   }
 
   return violations;
+}
+
+/**
+ * Check the targets that need the real words of each command: every target of rm,
+ * rmdir and tee, and the redirects in awk programs. The script given to another shell
+ * is a command line of its own, so it is read the same way (#98).
+ */
+function checkCommandWords(command, agentWorkDir, violations, depth = 0) {
+  const MAX_DEPTH = 5; // nobody nests shells this deep; each level costs one more scan
+  for (const [name, ...args] of splitCommands(command)) {
+    const program = path.basename(name);
+    if (/^(?:rm|rmdir|tee)$/.test(program)) {
+      for (const word of args) {
+        if (!word.startsWith('-')) {
+          checkTarget(word, agentWorkDir, violations, `${program} target`, program !== 'tee');
+        }
+      }
+    } else if (/^[gmn]?awk$/.test(program)) {
+      for (const code of args) {
+        for (const m of code.matchAll(/>>?\s*(?:"([^"]+)"|([^\s;|&<>"]+))/g)) {
+          checkTarget(m[1] || m[2], agentWorkDir, violations, 'awk program redirect');
+        }
+      }
+    } else {
+      const scripts = nestedScripts(program, args);
+      if (scripts.length > 0 && depth === MAX_DEPTH) {
+        violations.push('shells nested too deeply to check');
+        return;
+      }
+      for (const script of scripts) checkCommandWords(script, agentWorkDir, violations, depth + 1);
+    }
+  }
+}
+
+/** The command lines that a command hands to a shell in its arguments. */
+function nestedScripts(program, args) {
+  if (program === 'eval') return [args.join(' ')];
+  if (!/^(?:ba|z|da|k)?sh$/.test(program)) return [];
+  // With `-c`, the first word that is not an option is the script. The words after it are
+  // its `$0`, `$1` and so on. Without `-c`, that first word is the name of a file.
+  let hasScript = false;
+  let i = 0;
+  for (; i < args.length && /^[-+]/.test(args[i]); i++) {
+    if (args[i] === '-' || args[i] === '--') {
+      i++; // the options end here
+      break;
+    }
+    if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(args[i])) hasScript = true;
+    if (/^(?:[-+][a-zA-Z]*[oO]|--rcfile|--init-file)$/.test(args[i])) i++; // has a value
+  }
+  return hasScript && i < args.length ? [args[i]] : [];
 }
 
 /** True when the arguments after the path of an open() call only allow reading. */
@@ -744,13 +838,15 @@ function isDevSink(resolvedPath) {
  *
  * Other variables are not expanded: their value is unknown here, and denying them
  * all would block ordinary scripts.
+ *
+ * `..` is left in place, because its meaning depends on the links before it.
  */
 function resolveTarget(word) {
   const home = os.homedir();
   const expanded = word
     .replace(/^(?:~(?=\/|$)|\$HOME(?![A-Za-z0-9_])|\$\{HOME\})/, () => home)
     .replace(/^~(?=[A-Za-z_])/, () => path.dirname(home) + path.sep); // ~name: another user's home
-  return path.resolve(expanded);
+  return path.isAbsolute(expanded) ? expanded : process.cwd() + path.sep + expanded;
 }
 
 /**
@@ -759,12 +855,15 @@ function resolveTarget(word) {
  * A quote mark left in the word is ambiguous. It can belong to inline code around
  * the path, or to the file name itself. Both readings are checked and one outside
  * the sandbox is enough, so a quote can never hide the real target.
+ *
+ * For `onLinkItself` see isAllowedPath.
  */
-function checkTarget(word, agentWorkDir, violations, label) {
+function checkTarget(word, agentWorkDir, violations, label, onLinkItself = false) {
   const inner = word.replace(/^["'`]+/, '').split(/["'`]/)[0];
   for (const reading of new Set([word, inner || word])) {
     if (violations.length >= MAX_VIOLATIONS) return;
-    const resolved = resolveTarget(reading);
+    const target = resolveTarget(reading);
+    const resolved = path.resolve(target);
     // Name the token AND the reason (ai-maestro#123 scope item 4): a caller must
     // be able to tell "write outside the sandbox" from "the parser thought this
     // text was a redirect/target".
@@ -772,7 +871,7 @@ function checkTarget(word, agentWorkDir, violations, label) {
     // Repeats are dropped first: isAllowedPath reads the disk for an outside path,
     // and a command can repeat one target thousands of times.
     if (violations.includes(entry)) return;
-    if (isDevSink(resolved) || isAllowedPath(resolved, agentWorkDir)) continue;
+    if (isDevSink(resolved) || isAllowedPath(target, agentWorkDir, onLinkItself)) continue;
     violations.push(entry);
     return;
   }
@@ -784,8 +883,8 @@ function checkTarget(word, agentWorkDir, violations, label) {
  * stays one word. Leading `VAR=x`, `sudo`, `then` and the like are left out, so the
  * first word is the program.
  *
- * Linear. It stops at the line that opens a heredoc: the body is data, and the
- * scans of the whole text still cover what follows.
+ * Linear. Heredoc bodies are data and are left out. A heredoc that never ends is read
+ * as commands instead, so a tag that is misread here cannot hide the lines after it.
  */
 function splitCommands(command) {
   const src = command.slice(0, 65536); // same cap + rationale as dequoteCommand
@@ -793,7 +892,9 @@ function splitCommands(command) {
   let words = [];
   let word = null; // null | text of the word being read
   let skipNext = false; // the next word is a redirect target, checked by scanRedirects
-  let heredoc = false;
+  const heredocs = []; // opened on this line, bodies still to come
+  let bodiesEnd = true; // false after a heredoc that never ends
+  let arithmeticEnd = 0; // up to here `<<` is a shift and opens no heredoc
   const endWord = () => {
     if (word === null) return;
     const isPrefix = words.length === 0 &&
@@ -832,14 +933,32 @@ function splitCommands(command) {
       endWord();
     } else if (ch === '\n') {
       endCommand();
-      if (heredoc) break;
+      if (bodiesEnd && heredocs.length > 0) {
+        const next = skipHeredocBodies(src, i + 1, heredocs);
+        bodiesEnd = heredocs.length === 0;
+        if (bodiesEnd) i = next - 1;
+      }
+    } else if (ch === '&' && src[i + 1] === '>') {
+      endWord(); // `&>` is a redirect, read at the next character
     } else if (';|&()'.includes(ch)) {
       endCommand();
+      if (i >= arithmeticEnd && src.startsWith('((', i)) {
+        const close = src.indexOf('))', i);
+        arithmeticEnd = close === -1 ? src.length : close;
+      }
     } else if (ch === '<' || ch === '>') {
       endWord();
-      if (src.startsWith('<<<', i)) i += 2;
-      else if (src.startsWith('<<', i)) heredoc = true;
       skipNext = true;
+      if (src.startsWith('<<<', i)) {
+        i += 2;
+      } else if (src.startsWith('<<', i) && i >= arithmeticEnd) {
+        const { tag, stripTabs, next } = readHeredocTag(src, i + 2);
+        if (tag) heredocs.push({ tag, stripTabs });
+        skipNext = false; // the tag is read already
+        i = next - 1;
+      } else if (src[i + 1] === '&') {
+        i++; // `2>&1` is one redirect; its `&` ends no command
+      }
     } else {
       word = (word || '') + ch;
     }
@@ -848,10 +967,56 @@ function splitCommands(command) {
   return commands;
 }
 
-function checkMatches(regex, command, group, agentWorkDir, violations, label) {
+/** True for a character that ends an unquoted word. */
+const endsWord = (ch) => ' \t;|&<>()\n'.includes(ch);
+
+/**
+ * Read the tag of a heredoc, starting after `<<`. It can have a `-` in front. Quotes and
+ * backslashes anywhere in the word are not part of the tag: `E"OF"` ends at `EOF`.
+ * `tag` is empty when there is none.
+ */
+function readHeredocTag(src, start) {
+  const n = src.length;
+  let j = start;
+  let tag = '';
+  let quote = null; // null | "'" | '"'
+  const stripTabs = src[j] === '-';
+  if (stripTabs) j++;
+  while (src[j] === ' ' || src[j] === '\t') j++;
+  for (; j < n && (quote || !endsWord(src[j])); j++) {
+    const ch = src[j];
+    if (ch === quote) quote = null;
+    else if (!quote && (ch === '"' || ch === "'")) quote = ch;
+    else if (ch === '\\' && quote !== "'" && j + 1 < n) tag += src[++j];
+    else tag += ch;
+  }
+  return { tag, stripTabs, next: j };
+}
+
+/**
+ * Skip the bodies of the heredocs in `pending`, whole lines at a time, starting at the
+ * first line after the command. Bodies follow in the order the heredocs were opened.
+ * Returns the index after the last body. A heredoc that never ends stays in `pending`.
+ */
+function skipHeredocBodies(src, start, pending) {
+  const n = src.length;
+  let i = start;
+  while (pending.length > 0 && i < n) {
+    const { tag, stripTabs } = pending[0];
+    let eol = src.indexOf('\n', i);
+    if (eol === -1) eol = n;
+    let line = src.slice(i, eol);
+    if (stripTabs) line = line.replace(/^\t+/, '');
+    i = eol < n ? eol + 1 : n;
+    if (line === tag) pending.shift();
+  }
+  return i;
+}
+
+function checkMatches(regex, command, group, agentWorkDir, violations, label, onLinkItself = false) {
   let match;
   while (violations.length < MAX_VIOLATIONS && (match = regex.exec(command)) !== null) {
-    if (match[group]) checkTarget(match[group], agentWorkDir, violations, label);
+    if (match[group]) checkTarget(match[group], agentWorkDir, violations, label, onLinkItself);
     // Guard against zero-width matches stalling exec() on a global regex.
     if (match.index === regex.lastIndex) regex.lastIndex++;
   }
@@ -912,7 +1077,6 @@ function scanRedirects(command, agentWorkDir, violations) {
   const src = command.length > MAX ? command.slice(0, MAX) : command;
   const n = src.length;
   const isSpace = (c) => c === ' ' || c === '\t';
-  const isWordEnd = (c) => isSpace(c) || ';|&<>()\n'.includes(c);
 
   /** Read a redirect TARGET starting at j (after the operator). */
   function readTarget(j) {
@@ -946,7 +1110,7 @@ function scanRedirects(command, agentWorkDir, violations) {
     }
     let k = j;
     let buf = '';
-    while (k < n && !isWordEnd(src[k])) {
+    while (k < n && !endsWord(src[k])) {
       if (src[k] === '\\' && k + 1 < n) { buf += src[k + 1]; k += 2; continue; }
       buf += src[k];
       k++;
@@ -969,16 +1133,7 @@ function scanRedirects(command, agentWorkDir, violations) {
     // lines, closing each pending tag in order (that is heredoc semantics —
     // bodies attach FIFO to the operators on the command line above).
     if (ch === '\n' && heredocQueue.length > 0) {
-      i++;
-      while (heredocQueue.length > 0 && i < n) {
-        const { tag, stripTabs } = heredocQueue[0];
-        let eol = src.indexOf('\n', i);
-        if (eol === -1) eol = n;
-        let line = src.slice(i, eol);
-        if (stripTabs) line = line.replace(/^\t+/, '');
-        i = eol < n ? eol + 1 : n;
-        if (line === tag) heredocQueue.shift();
-      }
+      i = skipHeredocBodies(src, i + 1, heredocQueue);
       continue;
     }
 
@@ -1011,22 +1166,9 @@ function scanRedirects(command, agentWorkDir, violations) {
       if (src.startsWith('<<<', i)) { i = readTarget(i + 3).next; continue; } // here-string: word, no file
       if (src.startsWith('<<', i)) {
         // Heredoc: parse the tag (optionally `-` prefixed, quoted, or \escaped).
-        let j = i + 2;
-        let stripTabs = false;
-        if (src[j] === '-') { stripTabs = true; j++; }
-        while (j < n && isSpace(src[j])) j++;
-        let tag = '';
-        if (j < n && (src[j] === '"' || src[j] === "'")) {
-          const q = src[j];
-          let k = j + 1;
-          while (k < n && src[k] !== q) { tag += src[k]; k++; }
-          j = k < n ? k + 1 : k;
-        } else {
-          if (j < n && src[j] === '\\') j++;
-          while (j < n && !isWordEnd(src[j])) { tag += src[j]; j++; }
-        }
+        const { tag, stripTabs, next } = readHeredocTag(src, i + 2);
         if (tag) heredocQueue.push({ tag, stripTabs });
-        i = j;
+        i = next;
         continue;
       }
       i++; // plain input redirect or <(cmd): no write target
