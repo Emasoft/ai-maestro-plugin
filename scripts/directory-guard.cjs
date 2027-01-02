@@ -645,6 +645,8 @@ function scanCommandLine(command, scan) {
  * A `cd` earlier in the line moves the relative targets after it (#99). The patterns in
  * scanCommandLine read the text as if nothing moved, so what runs elsewhere is checked
  * here. Both folders count, because a `cd` can fail and leave the shell where it was.
+ * `moved` in a scan says that a `cd` came before it, so a shell started there is still
+ * elsewhere.
  */
 function checkCommandWords(command, startScan, depth = 0) {
   const { violations } = startScan;
@@ -658,8 +660,9 @@ function checkCommandWords(command, startScan, depth = 0) {
     if (violations.length >= MAX_VIOLATIONS) return;
     const program = path.basename(name);
     checkOneCommand(program, args, startScan, depth);
+    if (startScan.moved) checkMovedCommand(program, args, text, startScan);
     if (folder !== startScan.folder) {
-      const scan = { ...startScan, folder };
+      const scan = { ...startScan, folder, moved: true };
       checkOneCommand(program, args, scan, depth);
       checkMovedCommand(program, args, text, scan);
     }
@@ -704,7 +707,8 @@ const WRITERS = new Set(['cp', 'mv', 'install', 'ln', 'dd', 'chmod', 'chown', 't
  */
 function checkMovedCommand(program, args, text, scan) {
   const editsInPlace = program === 'sed' && args.some((arg) => /^-[a-zA-Z]*i/.test(arg));
-  if (WRITERS.has(program) || editsInPlace) scanCommandLine(text, scan);
+  // Not `moved` in there: the patterns cover this command, and it would come back here.
+  if (WRITERS.has(program) || editsInPlace) scanCommandLine(text, { ...scan, moved: false });
   if (['node', 'ruby', 'perl'].includes(program) || program.startsWith('python')) {
     for (const { target, label } of findInlineWrites(dequoteCommand(text))) checkTarget(target, scan, label);
   }
