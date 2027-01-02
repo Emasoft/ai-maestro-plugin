@@ -101,12 +101,25 @@ age bound** — `PostToolUse` is what ends the state, and a blocked agent stays 
 
 
 ^ATOM-9OV3-V7QI [desc: "the directory guard allowed rm -rf ~/Documents and inline python/awk writes from the agent's own folder: ~ and quoted targets resolved as relative; tests run from outside hid it (#96)", keywords: agent_deleted_files_in_the_home_folder_despite_the_guard directory_guard_allows_tilde_path guard_allows_writes_to_HOME python_-c_open_write_not_blocked awk_redirect_inside_program_not_blocked guard_tests_pass_but_the_guard_does_not_block guard_tests_fail_only_in_a_checkout_under_tmp test_bypass_is_denied_fails_with_allow path.resolve_treats_tilde_as_relative deny_test_passes_for_the_wrong_reason which_folder_do_the_guard_tests_run_from inline_code_write_bypass, ocd: 2027-01-02, lmd: 2027-01-02]
-
 The directory guard must turn a captured word into the path the SHELL or the interpreter would use (`resolveTarget` in `scripts/directory-guard.cjs`) before it checks the sandbox. Until #96 it called `path.resolve()` on the raw word. `~/x`, `$HOME/x` and `"/etc/x"` (an inner quote kept from inline code) do not start with `/`, so they resolved under the current folder. An agent normally runs INSIDE its work folder, so `rm -rf ~/Documents` and `python3 -c 'open("/etc/passwd","w")'` were allowed.
 
 The test suite stayed green for months because it started the guard from the repo folder, which is OUTSIDE the test sandbox: a wrongly resolved word was denied there by accident. The bug showed only when the suite ran from a checkout under `/tmp`, an allowed folder. So every deny case now also runs with the current folder set to the work folder. Do the same for a new deny case.
 
-Inline `open()` is judged by its mode: no mode or a plain read mode is allowed, anything else counts as a write. Other shell variables are not expanded, and commands with several targets are only partly covered. The guard is a best-effort second layer.
+Inline `open()` is judged by its mode: no mode or a plain read mode is allowed, anything else counts as a write. Every target of `rm`, `rmdir` and `tee` is checked. Since #98 `splitCommands` skips heredoc bodies and reads what follows, and the script of `sh -c` or `eval` is read as a command line of its own.
+
+Not covered: `cd` before a relative write (#99), other shell variables, a script fed to a shell through a heredoc, and code run from files. The guard is a best-effort second layer.
+
+
+^ATOM-BVNN-R2E4 [desc: "the directory guard resolves links on both sides before it allows a write: a link in the work folder that leads out, a missing file behind a link, and rm of a link itself (#98)", keywords: guard_allows_a_write_through_a_symlink symlink_in_the_work_folder_leads_out_of_the_sandbox symlink_escape_directory_guard realpathSync_fails_on_a_dangling_link rm_of_a_symlink_is_denied write_to_a_linked_folder_is_blocked second_rm_target_inside_sh_-c_not_checked rm_after_a_heredoc_not_checked directory_guard_hook_timeout guard_too_slow_on_a_long_path PreToolUse_hook_cut_off_after_3_seconds isAllowedPath_realPathOf_placeOf redirect_through_a_link_allowed_by_the_guard, ocd: 2027-01-02, lmd: 2027-01-02]
+The directory guard compares REAL places: `isAllowedPath` in `scripts/directory-guard.cjs` resolves links on both sides, for the target and for each allowed folder. Until #98 the Bash checks compared names only, so a link inside the work folder that leads out of it let `echo a > out/x` and `rm out/x` through. Write and Edit followed links, but not when the folder of the file was missing and not through a link to a file that does not exist yet.
+
+Facts that decide the code:
+
+- `fs.realpathSync()` throws for a link to a missing file, and the usual fallback (resolve the parent, add the name) then calls that link an inside file. A write creates the file at the far end. `followLinks` reads the links one name at a time instead.
+- `link/../x` has two meanings. The system follows the link first; tools that tidy the path first do not. Both readings must be allowed.
+- `rm link` removes the link, so only its own place counts (`placeOf`). `rm link/` and `rm link/*` act behind it.
+- The work folder itself may be a link. The agent's message and state folders are checked with `placeOf`, so swapping one for a link opens nothing.
+- Time is part of the security: the hook has 3 seconds, and a guard that is cut off blocks nothing. A path of 32,500 made-up folders took 36 seconds in the first version. The walk now stops at the first missing name, because nothing below it can be a link. Time every new loop with a 65,000-character command.
 
 ## Governed by
 - [[architecture]] — the functionality hub this component sits under (its `## Applies to`
