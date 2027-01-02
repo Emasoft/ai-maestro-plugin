@@ -21,6 +21,10 @@
  *     enforcement layer is OS-level sandboxing the AI Maestro launcher must
  *     provide (sandbox-exec on macOS, bwrap/landlock on Linux); this guard
  *     raises the bar for the common write vectors and fails closed.
+ *   - That OS-level layer is NOT there yet. Checked 2027-01-02 in ai-maestro
+ *     85eae86b4: it has a macOS profile, but nothing applies it when an agent
+ *     starts (TRDD-O0RHX7K6, blocked), and it denies listed places only. Until
+ *     then this guard is the only thing that keeps an agent in its folder (#102).
  *
  * Allowed write paths (when AGENT_WORK_DIR is set):
  *   - $AGENT_WORK_DIR/** (agent's own project)
@@ -226,8 +230,8 @@ function resolveAgentWorkDir() {
  * True when this process is an AI-Maestro AGENT rather than an ordinary human
  * Claude Code session. AI-Maestro provisions every agent with an AID identity
  * whose bearer rides in AID_AUTH (the marker the prrd-trdd / governance CLIs
- * authenticate with); the launcher also sets AIMAESTRO_AGENT (the agent-context
- * flag) and AGENT_WORK_DIR. We treat AID_AUTH OR AIMAESTRO_AGENT as the
+ * authenticate with), and sets AGENT_WORK_DIR. AIMAESTRO_AGENT (the agent-context
+ * flag) is accepted too, but ai-maestro does not set it (checked 2027-01-02). We treat AID_AUTH OR AIMAESTRO_AGENT as the
  * positive agent signal for the one case AGENT_WORK_DIR can't cover (#22): an
  * agent whose sandbox root failed to get set. This decides only WHETHER to
  * sandbox, never grants a privilege — env vars are spoofable, but SETTING a
@@ -236,7 +240,7 @@ function resolveAgentWorkDir() {
  * TIGHTEN enforcement is safe (adopted from PR #28). An agent stripped of ALL
  * markers is indistinguishable from a non-agent and would not be sandboxed —
  * acceptable because this guard is advisory (see SECURITY MODEL above); the
- * hard boundary is the launcher's OS-level sandbox.
+ * hard boundary has to be the launcher's OS-level sandbox, which does not exist yet.
  */
 function isAiMaestroAgentContext() {
   const markers = ['AID_AUTH', 'AIMAESTRO_AGENT'];
@@ -507,11 +511,14 @@ function scanCommandLine(command, scan) {
   checkMatches(teeRegex, cmd, 1, scan, 'tee target');
 
   // 3. cp/mv: cp [-rfp] source target, mv source target
-  //    Last argument is the destination. Flags match the token loop too,
+  //    Last argument is the destination, and it is on the same line: this one and #7
+  //    and #11 used to run on into the next lines (#103). checkCommandWords reads the
+  //    real words; these patterns still find a command behind another, as in
+  //    `timeout 5 cp …`. Flags match the token loop too,
   //    so no separate flags loop is needed. The `-t <dir>` /
   //    `--target-directory=<dir>` form (destination is an EARLIER arg) is
   //    handled by targetDirRegex (#15) so the real directory is reported.
-  const cpMvRegex = /\b(?:cp|mv)(?:\s+[^\s;|&]{1,4096})+\s+([^\s;|&<>]+)/g;
+  const cpMvRegex = /\b(?:cp|mv)(?![^;|&\n]*\s(?:-t\s|--target-directory))(?:[^\S\n]+[^\s;|&]{1,4096})+[^\S\n]+([^\s;|&<>]+)/g;
   checkMatches(cpMvRegex, cmd, 1, scan, 'cp/mv destination');
 
   // 4. curl/wget output: curl -o file / --output file, wget -O file /
@@ -531,7 +538,7 @@ function scanCommandLine(command, scan) {
   // 7. install/rsync: install [-m...] source dest, rsync ... dest
   //    Flags match the token loop too (same collapse as cp/mv). `-t <dir>` is
   //    handled by targetDirRegex (#15).
-  const installRegex = /\binstall(?:\s+[^\s;|&]{1,4096})+\s+([^\s;|&<>]+)/g;
+  const installRegex = /\binstall(?![^;|&\n]*\s(?:-t\s|--target-directory))(?:[^\S\n]+[^\s;|&]{1,4096})+[^\S\n]+([^\s;|&<>]+)/g;
   checkMatches(installRegex, cmd, 1, scan, 'install destination');
 
   // 8. dd output: dd ... of=path
@@ -553,7 +560,7 @@ function scanCommandLine(command, scan) {
 
   // 11. chmod/chown: targeting files outside sandbox
   //     Flags match the token loop too (same collapse as cp/mv).
-  const chmodRegex = /\b(?:chmod|chown)(?:\s+\S{1,4096})+\s+([^\s;|&<>]+)/g;
+  const chmodRegex = /\b(?:chmod|chown)(?:[^\S\n]+\S{1,4096})+[^\S\n]+([^\s;|&<>]+)/g;
   checkMatches(chmodRegex, cmd, 1, scan, 'chmod/chown target');
 
   // 12. ln -s: creating symlinks that point into the sandbox from outside
@@ -638,15 +645,13 @@ function scanCommandLine(command, scan) {
 }
 
 /**
- * Check the targets that need the real words of each command: every target of rm,
- * rmdir and tee, and the redirects in awk programs. The script given to another shell
- * is a command line of its own, so it is read the same way (#98).
+ * Check the targets that need the real words of each command. The script given to
+ * another shell is a command line of its own, so it is read the same way (#98).
  *
- * A `cd` earlier in the line moves the relative targets after it (#99). The patterns in
- * scanCommandLine read the text as if nothing moved, so what runs elsewhere is checked
- * here. Both folders count, because a `cd` can fail and leave the shell where it was.
- * `moved` in a scan says that a `cd` came before it, so a shell started there is still
- * elsewhere.
+ * The patterns in scanCommandLine take the last word of the text for the target of cp, mv
+ * and others, so anything after the command hides it: a next line, a comment, `2>&1`
+ * (#103). They also read the text as if no `cd` moved the relative targets (#99). Here
+ * both folders count, because a `cd` can fail and leave the shell where it was.
  */
 function checkCommandWords(command, startScan, depth = 0) {
   const { violations } = startScan;
@@ -656,22 +661,18 @@ function checkCommandWords(command, startScan, depth = 0) {
     return;
   }
   for (const part of elsewhere) scanRedirects(part.text, { ...startScan, folder: part.folder });
-  for (const { words: [name, ...args], folder, text } of commands) {
-    if (violations.length >= MAX_VIOLATIONS) return;
-    const program = path.basename(name);
-    checkOneCommand(program, args, startScan, depth);
-    if (startScan.moved) checkMovedCommand(program, args, text, startScan);
-    if (folder !== startScan.folder) {
-      const scan = { ...startScan, folder, moved: true };
-      checkOneCommand(program, args, scan, depth);
-      checkMovedCommand(program, args, text, scan);
+  for (const command of commands) {
+    for (const folder of new Set([startScan.folder, command.folder])) {
+      if (violations.length >= MAX_VIOLATIONS) return;
+      checkOneCommand(command, { ...startScan, folder }, depth);
     }
   }
 }
 
 /** The part of checkCommandWords for one command, run from `scan.folder`. */
-function checkOneCommand(program, args, scan, depth) {
+function checkOneCommand({ words: [name, ...args], text, heredocs }, scan, depth) {
   const MAX_DEPTH = 5; // nobody nests shells this deep; each level costs one more scan
+  const program = path.basename(name);
   if (/^(?:rm|rmdir|tee)$/.test(program)) {
     for (const word of args) {
       if (!word.startsWith('-')) {
@@ -680,12 +681,19 @@ function checkOneCommand(program, args, scan, depth) {
     }
   } else if (/^[gmn]?awk$/.test(program)) {
     for (const code of args) {
-      for (const m of code.matchAll(/>>?\s*(?:"([^"]+)"|([^\s;|&<>"]+))/g)) {
-        checkTarget(m[1] || m[2], scan, 'awk program redirect');
-      }
+      // A file name has quotes in awk. Without them it is a variable or, as in `$1 > 1`, a
+      // number in a comparison.
+      for (const m of code.matchAll(/>>?\s*"([^"]+)"/g)) checkTarget(m[1], scan, 'awk program redirect');
+    }
+  } else if (program in INLINE_FLAGS || program.startsWith('python')) {
+    const flag = INLINE_FLAGS[program] || '-c';
+    const fed = heredocs.map(({ body }) => `${program} ${flag} ${body}`);
+    for (const code of [dequoteCommand(text), ...fed]) {
+      for (const { target, label } of findInlineWrites(code)) checkTarget(target, scan, label);
     }
   } else {
-    const scripts = nestedScripts(program, args);
+    for (const file of changedFiles(program, args)) checkTarget(file, scan, `${program} target`);
+    const scripts = nestedScripts(program, args, heredocs);
     if (scripts.length > 0 && depth === MAX_DEPTH) {
       scan.violations.push('shells nested too deeply to check');
       return;
@@ -697,30 +705,87 @@ function checkOneCommand(program, args, scan, depth) {
   }
 }
 
-// Programs whose targets the patterns in scanCommandLine can find.
-const WRITERS = new Set(['cp', 'mv', 'install', 'ln', 'dd', 'chmod', 'chown', 'tar', 'curl', 'wget']);
+// The option that gives inline code to an interpreter. Every python uses `-c`.
+const INLINE_FLAGS = { __proto__: null, node: '-e', ruby: '-e', perl: '-e' };
 
 /**
- * Check a command that runs in another folder than the line started in. It is judged by
- * its real program. There every relative word would look forbidden, and a pattern over the
- * text also matches `npm install a b` or a commit message.
+ * The files and folders that a command changes, for programs where the place of a word or
+ * the option before it decides. Empty for every other program.
  */
-function checkMovedCommand(program, args, text, scan) {
-  const editsInPlace = program === 'sed' && args.some((arg) => /^-[a-zA-Z]*i/.test(arg));
-  // Not `moved` in there: the patterns cover this command, and it would come back here.
-  if (WRITERS.has(program) || editsInPlace) scanCommandLine(text, { ...scan, moved: false });
-  if (['node', 'ruby', 'perl'].includes(program) || program.startsWith('python')) {
-    for (const { target, label } of findInlineWrites(dequoteCommand(text))) checkTarget(target, scan, label);
+function changedFiles(program, args) {
+  /** Values of an option: `-o x`, `-sSo x`, `-ox`, `--output x`, `--output=x`. */
+  const valuesOf = (letter, longName) => args.flatMap((arg, i) => {
+    const short = letter && new RegExp(`^-[a-zA-Z]*?${letter}(.*)$`, 's').exec(arg);
+    const attached = short ? short[1] : arg.startsWith(`${longName}=`) ? arg.slice(longName.length + 1) : '';
+    if (attached) return [attached];
+    return (short || arg === longName) && i + 1 < args.length ? [args[i + 1]] : [];
+  });
+  /** The words that are not options, nor the value of an option that `hasValue` matches. */
+  const operands = (hasValue) => {
+    const end = args.includes('--') ? args.indexOf('--') : args.length;
+    const before = args.slice(0, end).filter((arg, i) => !/^-./.test(arg) && !(i > 0 && hasValue?.test(args[i - 1])));
+    return [...before, ...args.slice(end + 1)];
+  };
+  const isStdout = (file) => file === '-';
+
+  switch (program) {
+    case 'cp':
+    case 'mv':
+    case 'ln':
+    case 'install': {
+      const folders = args.flatMap((arg, i) => {
+        if (arg.startsWith('--target-directory=')) return [arg.slice('--target-directory='.length)];
+        return /^(?:-t|--target-directory)$/.test(arg) && i + 1 < args.length ? [args[i + 1]] : [];
+      });
+      if (folders.length > 0) return folders;
+      const files = operands(program === 'install' ? /^-[mogS]$/ : /^-S$/);
+      if (program === 'install' && args.some((arg) => /^(?:-[a-zA-Z]*d|--directory)$/.test(arg))) return files;
+      return files.length > 1 ? files.slice(-1) : []; // without a destination nothing outside changes
+    }
+    case 'chmod':
+    case 'chown': {
+      // The first word is the mode or the owner, unless it is `-x` or comes from a file.
+      const hasMode = args.some((arg) => /^(?:-[rwxXst]+|--reference=.*)$/.test(arg));
+      return operands().slice(hasMode ? 0 : 1);
+    }
+    case 'sed': {
+      if (!args.some((arg) => /^(?:-[nrsEuz]*i|--in-place)/.test(arg))) return [];
+      // The first word is the script, unless `-e` or `-f` gives it. macOS writes `-i ''`.
+      const scriptOption = /^(?:-[nrsEuz]*[ef]|--expression|--file)$/;
+      const hasScript = args.some((arg) => /^(?:-[nrsEuz]*[ef]|--expression|--file)/.test(arg));
+      return operands(scriptOption).filter(Boolean).slice(hasScript ? 0 : 1);
+    }
+    case 'dd':
+      return args.filter((arg) => arg.startsWith('of=')).map((arg) => arg.slice(3));
+    case 'curl': {
+      const named = [...valuesOf('o', '--output'), ...valuesOf(null, '--output-dir')];
+      const keepsName = args.some((arg) => /^(?:-[a-zA-Z]*O|--remote-name)/.test(arg));
+      return [...named, ...(keepsName ? ['.'] : [])].filter((file) => !isStdout(file));
+    }
+    case 'wget': {
+      if (args.includes('--spider')) return [];
+      const named = [...valuesOf('O', '--output-document'), ...valuesOf('P', '--directory-prefix')];
+      return named.length > 0 ? named.filter((file) => !isStdout(file)) : ['.'];
+    }
+    case 'tar': {
+      const extracts = /^-?[a-zA-Z]*x/.test(args[0] ?? '') || args.some((arg) => /^(?:-[a-zA-Z]*x|--extract$|--get$)/.test(arg));
+      if (!extracts) return [];
+      const folders = valuesOf('C', '--directory');
+      return folders.length > 0 ? folders : ['.'];
+    }
+    default:
+      return [];
   }
 }
 
-/** The command lines that a command hands to a shell in its arguments. */
-function nestedScripts(program, args) {
+/** The command lines that a command hands to a shell, in its arguments or in a heredoc. */
+function nestedScripts(program, args, heredocs) {
   if (program === 'eval') return [args.join(' ')];
   if (!/^(?:ba|z|da|k)?sh$/.test(program)) return [];
   // With `-c`, the first word that is not an option is the script. The words after it are
   // its `$0`, `$1` and so on. Without `-c`, that first word is the name of a file.
   let hasScript = false;
+  let readsInput = false; // `-s`: the script is the input, and all words are its parameters
   let i = 0;
   for (; i < args.length && /^[-+]/.test(args[i]); i++) {
     if (args[i] === '-' || args[i] === '--') {
@@ -728,9 +793,11 @@ function nestedScripts(program, args) {
       break;
     }
     if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(args[i])) hasScript = true;
+    if (/^-[a-zA-Z]*s[a-zA-Z]*$/.test(args[i])) readsInput = true;
     if (/^(?:[-+][a-zA-Z]*[oO]|--rcfile|--init-file)$/.test(args[i])) i++; // has a value
   }
-  return hasScript && i < args.length ? [args[i]] : [];
+  if (hasScript) return args.slice(i, i + 1);
+  return readsInput || i >= args.length ? heredocs.map(({ body }) => body) : [];
 }
 
 /** True when the arguments after the path of an open() call only allow reading. */
@@ -768,16 +835,24 @@ function findInlineWrites(command) {
     const at = invocation.exec(cmd);
     return at ? cmd.slice(at.index + at[0].length) : '';
   };
-  /** Report the first argument of every `call`, unless `harmless(otherArgs, textAfter)`. */
+  /**
+   * Report the first argument of every `call`, unless `harmless(otherArgs, textAfter)`. A bare
+   * name such as `p` or `sys.argv[1]` is a variable, whose value is unknown here. In perl the
+   * pattern takes the quote with it, and a variable starts with `$`.
+   */
   const collect = (code, call, label, harmless = () => false) => {
     for (const m of code.matchAll(call)) {
       firstArg.lastIndex = m.index + m[0].length;
+      if (code !== perl && /[A-Za-z_]/.test(code.charAt(firstArg.lastIndex))) continue;
       const args = firstArg.exec(code);
       if (args && !harmless(args[2], code.slice(firstArg.lastIndex, firstArg.lastIndex + 32))) {
         found.push({ target: args[1].trim(), label });
       }
     }
   };
+
+  // perl: open(HANDLE, ">path") or open(HANDLE, ">", "path"), also >> +> +<.
+  const perl = codeAfter(/\bperl(?= )[^;|&]{0,200}? -[a-zA-Z]{0,8}e(?= )/);
 
   const python = codeAfter(/\bpython[0-9.]{0,6}(?= )[^;|&]{0,200}? -[a-zA-Z]{0,8}c(?= )/);
   collect(python, /\bopen\s*\(\s*(?:[rRbBuUfF]{1,2}(?=["'`]))?/g, 'python inline open()', opensReadOnly);
@@ -792,8 +867,6 @@ function findInlineWrites(command) {
   collect(ruby, /\b(?:(?:File|IO)\.write|File\.(?:delete|unlink)|FileUtils\.(?:rm|touch|mkdir)\w*)[\s(]\s*/g, 'ruby inline write');
   collect(ruby, /\bopen[\s(]\s*/g, 'ruby inline write', opensReadOnly);
 
-  // perl: open(HANDLE, ">path") or open(HANDLE, ">", "path"), also >> +> +<.
-  const perl = codeAfter(/\bperl(?= )[^;|&]{0,200}? -[a-zA-Z]{0,8}e(?= )/);
   collect(
     perl,
     /\bopen[\s(]\s*(?:(?:my|our|local)\s+)?[\\*$]{0,2}\w+\s*,\s*["'`]?\s*(?:\+?>>?|\+<)(?::[^"'`,]{0,64})?\s*(?:["'`]?\s*,)?\s*/g,
@@ -935,7 +1008,7 @@ function checkTarget(word, scan, label, onLinkItself = false) {
 
 /**
  * Split a command line into its `commands`: the `words` of each without quotes, its
- * `text`, and the `folder` it runs in, which a `cd` before it can change.
+ * `text`, its `heredocs`, and the `folder` it runs in, which a `cd` before it can change.
  * Separators and spaces count only where the shell would see them, so quoted text
  * stays one word. Leading `VAR=x`, `sudo`, `then` and the like are left out, so the
  * first word is the program.
@@ -973,6 +1046,7 @@ function splitCommands(command, { folder: startFolder, agentWorkDir }) {
   let word = null; // null | text of the word being read
   let skipNext = false; // the next word is a redirect target, checked by scanRedirects
   const heredocs = []; // opened on this line, bodies still to come
+  let ownHeredocs = []; // those of the command being read
   let bodiesEnd = true; // false after a heredoc that never ends
   let arithmeticEnd = 0; // up to here `<<` is a shift and opens no heredoc
   const endWord = () => {
@@ -987,7 +1061,7 @@ function splitCommands(command, { folder: startFolder, agentWorkDir }) {
     endWord();
     skipNext = false;
     if (words.length > 0) {
-      commands.push({ words, folder: shell.folder, text: src.slice(commandStart, at) });
+      commands.push({ words, folder: shell.folder, text: src.slice(commandStart, at), heredocs: ownHeredocs });
       const operator = /^(?:&&|\|\||[\s\S]?)/.exec(src.slice(at, at + 2))[0];
       // A `cd` in a pipe or in the background moves only its own subshell, and one after
       // `&&` or `||` may not run. What follows with `&&` runs only if the `cd` worked.
@@ -999,6 +1073,7 @@ function splitCommands(command, { folder: startFolder, agentWorkDir }) {
       else moveTo(next, at);
     }
     commandStart = at + 1;
+    ownHeredocs = [];
     words = [];
   };
 
@@ -1042,13 +1117,18 @@ function splitCommands(command, { folder: startFolder, agentWorkDir }) {
         arithmeticEnd = close === -1 ? src.length : close;
       }
     } else if (ch === '<' || ch === '>') {
+      if (word !== null && /^\d+$/.test(word)) word = null; // the `2` of `2>&1` is no argument
       endWord();
       skipNext = true;
       if (src.startsWith('<<<', i)) {
         i += 2;
       } else if (src.startsWith('<<', i) && i >= arithmeticEnd) {
         const { tag, stripTabs, next } = readHeredocTag(src, i + 2);
-        if (tag) heredocs.push({ tag, stripTabs });
+        if (tag) {
+          const heredoc = { tag, stripTabs, body: '' };
+          heredocs.push(heredoc);
+          ownHeredocs.push(heredoc);
+        }
         skipNext = false; // the tag is read already
         i = next - 1;
       } else if (src[i + 1] === '&') {
@@ -1123,18 +1203,23 @@ function readHeredocTag(src, start) {
  * Skip the bodies of the heredocs in `pending`, whole lines at a time, starting at the
  * first line after the command. Bodies follow in the order the heredocs were opened.
  * Returns the index after the last body. A heredoc that never ends stays in `pending`.
+ * Each heredoc gets its text as `body`.
  */
 function skipHeredocBodies(src, start, pending) {
   const n = src.length;
   let i = start;
+  let bodyStart = start;
   while (pending.length > 0 && i < n) {
     const { tag, stripTabs } = pending[0];
     let eol = src.indexOf('\n', i);
     if (eol === -1) eol = n;
     let line = src.slice(i, eol);
     if (stripTabs) line = line.replace(/^\t+/, '');
+    if (line === tag) {
+      pending.shift().body = src.slice(bodyStart, i);
+      bodyStart = eol + 1;
+    }
     i = eol < n ? eol + 1 : n;
-    if (line === tag) pending.shift();
   }
   return i;
 }
