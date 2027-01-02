@@ -1,7 +1,7 @@
 """Every script that writes a file under design/ also stages it (issue #81).
 
 A design file left untracked cannot be recovered by git. Real scripts and real
-git repos only; nothing is mocked.
+git repos; only the git timeout is injected, because it cannot be produced reliably.
 """
 from __future__ import annotations
 
@@ -13,6 +13,9 @@ from pathlib import Path
 import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts" / "prrd-trdd"
+sys.path.insert(0, str(SCRIPTS))
+
+import prrd_lib  # noqa: E402  (sys.path mutation above is intentional)
 
 
 def _git(root: Path, *args: str) -> str:
@@ -115,3 +118,31 @@ def test_failed_add_is_loud(repo: Path) -> None:
     assert done.returncode == 5
     assert "was written, but git add failed" in done.stderr
     assert (repo / "design" / "requirements" / "PRRD.md").is_file()
+
+
+def test_slow_git_is_loud(repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """A git call that times out gives exit 5 and the command to run by hand."""
+
+    def too_slow(cmd: list[str], **kwargs: object) -> None:
+        raise subprocess.TimeoutExpired(cmd, 6)
+
+    monkeypatch.setattr(prrd_lib.subprocess, "run", too_slow)
+    with pytest.raises(SystemExit) as stopped:
+        prrd_lib.stage_in_git(repo / "design" / "tasks" / ".gitkeep")
+    assert stopped.value.code == 5
+    assert "run: git add --" in capsys.readouterr().err
+
+
+def test_git_calls_fit_inside_the_lock_wait(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Staging runs under prrd_lock, so its calls together must end before a waiter gives up."""
+    allowed: list[float] = []
+    real_run = subprocess.run
+
+    def recorded(cmd: list[str], **kwargs: float) -> subprocess.CompletedProcess[str]:
+        allowed.append(kwargs["timeout"])
+        return real_run(cmd, **kwargs)  # type: ignore[call-overload,no-any-return]
+
+    monkeypatch.setattr(prrd_lib.subprocess, "run", recorded)
+    prrd_lib.stage_in_git(repo / "design" / "tasks" / ".gitkeep")
+    assert len(allowed) == 3
+    assert sum(allowed) < prrd_lib._LOCK_MAX_WAIT_S
