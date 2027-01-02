@@ -47,7 +47,9 @@ uv run pytest tests/test_cpv_network_resilience.py -q
 ## Conventions
 
 - **No mocks.** A test that needs a service asks for the real thing or exercises
-  a deterministic, side-effect-free path. Mocked tests are forbidden here.
+  a deterministic, side-effect-free path. Mocked tests are forbidden here. The one
+  exception is a failure that cannot be produced reliably, such as a crash during
+  a write or a git call that times out: the test may inject that failure.
 - **Fresh temp project per test.** The pillar tests build a throwaway dir with
   `tmp_path`, `git init` it, run the real `bootstrap_design.py`, write real
   `PRRD.md` / `TRDD-*.md` fixtures, then run the script under test and assert on
