@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import resource
 import shutil
 import subprocess
 import tempfile
@@ -80,6 +81,12 @@ def tool_decision(tool: str, tool_input: dict, work_dir: str, cwd: Path | None) 
     out = json.loads(proc.stdout)
     hook = out["hookSpecificOutput"]
     return hook["permissionDecision"], hook.get("permissionDecisionReason", "")
+
+
+def children_cpu_seconds() -> float:
+    """CPU time used by the finished guard processes. Elapsed time depends on what else runs."""
+    used = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return used.ru_utime + used.ru_stime
 
 
 # ── The 11 verified-open bypasses (#1-8, 10, 11, 12, 13). DENY required. ──
@@ -770,12 +777,123 @@ def test_ordinary_use_of_cd_is_allowed(command: str, tmp_path: Path) -> None:
     assert decision == "allow", reason
 
 
+# ── Issue #103: the target of a command is in its own words, whatever follows it.
+
+OWN_WORDS_MUST_DENY = [
+    ("cp_then_a_line", "cp a /etc/zz\nls"),
+    ("mv_then_a_line", "mv a /etc/zz\necho done"),
+    ("install_then_a_line", "install -m 644 a /etc/zz\nls"),
+    ("chmod_then_a_line", "chmod 777 /etc/zz\nls"),
+    ("sed_then_a_line", "sed -i s/a/b/ /etc/zz\nls"),
+    ("tar_then_a_line", "tar -xzf a.tgz -C /etc\nls"),
+    ("cp_with_a_comment", "cp a /etc/zz # note"),
+    ("cp_with_fd_copy", "cp a /etc/zz 2>&1"),
+    ("cp_with_a_redirect", "cp a /etc/zz > log"),
+    ("cp_after_end_of_options", "cp -- a /etc/zz\nls"),
+    ("cp_target_folder", "cp --target-directory=/etc a b\nls"),
+    ("mv_target_folder", "mv -t /etc a b\nls"),
+    ("ln_many_sources", "ln -s a b c /etc/zz\nls"),
+    ("install_folders", "install -d ok /etc/zz\nls"),
+    ("chmod_first_file", "chmod 777 /etc/zz x"),
+    ("chmod_mode_like_an_option", "chmod -x /etc/zz\nls"),
+    ("chmod_mode_with_a_comma", "chmod -w,+x /etc/zz\nls"),
+    ("chmod_options_and_mode", "chmod -Rv u+x /etc/zz\nls"),
+    ("sed_binary_in_place", "sed -bi s/a/b/ /etc/zz\nls"),
+    ("sed_quiet_script_in_place", "sed -ne s/a/b/p -i /etc/zz x"),
+    ("heredoc_besides_another_input", "bash <<A 3<<B\nrm a /etc/zz\nA\ndata\nB"),
+    ("heredoc_last_one_counts", "sh <<A <<B\necho\nA\nrm a /etc/zz\nB"),
+    ("chown_second_file", "chown me:us x /etc/zz\nls"),
+    ("sed_first_file", "sed -i s/a/b/ /etc/zz x"),
+    ("sed_macos", "sed -i '' s/a/b/ /etc/zz\nls"),
+    ("sed_with_e", "sed -i.bak -e s/a/b/ /etc/zz x"),
+    ("curl_attached", "curl -sSLo/etc/zz http://x\nls"),
+    ("curl_keeps_name_elsewhere", "cd /etc && curl -fsSLO http://x/a"),
+    ("wget_keeps_name_elsewhere", "cd /etc && wget -q http://x/a"),
+    ("heredoc_to_python_with_options", "python3 -I -W ignore <<'EOF'\nopen('/etc/zz', 'w')\nEOF"),
+    ("wget_folder", "wget -P /etc http://x\nls"),
+    ("cp_behind_another_command", "timeout 5 cp a /etc/zz\nls"),
+    ("cp_in_a_quoted_substitution", 'x="$(cp a /etc/zz)"'),
+    ("heredoc_to_a_shell", "bash <<EOF\ncp a /etc/zz\nls\nEOF"),
+    ("heredoc_second_rm", "sh -s one <<'EOF'\nrm a /etc/zz\nEOF"),
+    ("heredoc_redirect", "bash <<EOF\necho a > /etc/zz\nEOF"),
+    ("heredoc_to_python", "python3 - <<'EOF'\nopen('/etc/zz', 'w').write('x')\nEOF"),
+    ("awk_elsewhere", """cd /etc && awk '{print > "zz"}' hosts"""),
+    ("heredoc_to_python_elsewhere", "cd /etc && python3 - <<'EOF'\nopen('zz', 'w')\nEOF"),
+    ("inline_perl_elsewhere", """cd /etc && perl -e 'open(F,">zz")'"""),
+    ("heredoc_to_node", "node <<'EOF'\nrequire('fs').writeFileSync('/etc/zz', 'x')\nEOF"),
+]
+
+
+@pytest.mark.parametrize("command", [c[1] for c in OWN_WORDS_MUST_DENY], ids=[c[0] for c in OWN_WORDS_MUST_DENY])
+def test_what_follows_does_not_hide_the_target(command: str, tmp_path: Path) -> None:
+    """A next line, a comment, a redirect or more files change nothing."""
+    assert guard_decision(command, str(tmp_path), cwd=tmp_path)[0] == "deny"
+
+
+OWN_WORDS_MUST_ALLOW = [
+    ("copy_in", "cp /etc/hosts .\nls /etc"),
+    ("copy_in_to_a_folder", "cp -t . /etc/hosts /etc/shells\nls"),
+    ("link_to_outside", "ln -s /etc/hosts hosts\nls /etc"),
+    ("chmod_inside", "chmod +x run.sh\ncat /etc/hosts"),
+    ("sed_script_with_a_slash", "sed -i '/foo/d' a.txt\nls"),
+    ("sed_macos_script_with_a_slash", "sed -i '' '/foo/d' a.txt\nls"),
+    ("sed_script_after_e", "sed -i -e '/foo/d' a.txt\nls"),
+    ("sed_only_reads", "sed -n 1,5p /etc/hosts\nls"),
+    ("install_mode", "install -m 644 /etc/hosts hosts\nls /etc"),
+    ("curl_to_stdout", "curl -o - http://x\nls /etc"),
+    ("curl_address_with_option_text", "cd /etc && curl https://example.com/my-org/a"),
+    ("heredoc_replaced_by_a_later_one", "sh <<A <<B\nrm a /etc/obsolete\nA\necho done\nB"),
+    ("heredoc_is_input_of_a_module", "python3 -m json.tool <<'EOF'\n{\"a\": \"open('/etc/zz', 'w')\"}\nEOF"),
+    ("sed_script_file", "sed -nf /etc/script.sed a.txt\nls"),
+    ("curl_method", "cd /etc && curl -XPOST -HAccept:foo -dOK https://example.com/a"),
+    ("wget_header", "cd /etc && wget -UOld --spider http://x"),
+    ("tar_archive_named_x", "cd /etc && tar -cf/tmp/x.tar hosts"),
+    ("heredoc_is_input_of_python", "python3 build.py <<'EOF'\nopen('/etc/zz', 'w')\nEOF"),
+    ("wget_to_stdout", "cd /etc && wget -qO- http://x | head"),
+    ("tar_lists", "cd /etc && tar tf /tmp/a.tar"),
+    ("tar_creates", "tar czf a.tgz src\nls /etc"),
+    ("package_install", "npm install a b\ncat /etc/hosts"),
+    ("heredoc_is_input_of_a_script", "bash build.sh <<EOF\nrm a /etc/obsolete\nEOF"),
+    ("heredoc_python_reads", "python3 - <<'EOF'\nprint(open('/etc/hosts').read())\nEOF"),
+    ("awk_comparison_elsewhere", "cd /etc && awk '$1>1 && $2 > max' hosts"),
+    ("heredoc_python_variable", "cd /etc && python3 - a <<'EOF'\nimport sys\nopen(sys.argv[1], 'w')\nopen(p, 'w')\nEOF"),
+    ("heredoc_shell_inside", "bash <<EOF\ncp /etc/hosts a\nrm b\nEOF"),
+]
+
+
+@pytest.mark.parametrize("command", [c[1] for c in OWN_WORDS_MUST_ALLOW], ids=[c[0] for c in OWN_WORDS_MUST_ALLOW])
+def test_sources_and_reads_stay_allowed(command: str, tmp_path: Path) -> None:
+    """Only the changed file counts, not a source, a script or an address."""
+    decision, reason = guard_decision(command, str(tmp_path), cwd=tmp_path)
+    assert decision == "allow", reason
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cd a;" * 13_000,
+        "cd /tmp;" + "cp a /tmp/b;" * 5_000,
+        "cp a b\n" * 9_000,
+        "rm " + " ".join(f"d{i}/f{i}" for i in range(6_000)),
+        "cat " + "<<A " * 16_000 + "\n" + "A\n" * 10,
+        "bash <<E\nrm a\nE\n" * 4_000,
+        "curl " + "-o a " * 13_000,
+    ],
+    ids=["cd", "cp_elsewhere", "cp_lines", "many_targets", "many_heredocs", "many_shells", "many_options"],
+)
+def test_long_commands_are_judged_in_time(command: str, tmp_path: Path) -> None:
+    """The hook is cut off after 3 seconds, and a guard that is cut off blocks nothing."""
+    start = children_cpu_seconds()
+    guard_decision(command, str(tmp_path), cwd=tmp_path)
+    assert children_cpu_seconds() - start < 2
+
+
 def test_very_deep_path_is_judged_in_time(tmp_path: Path) -> None:
     """The hook is cut off after 3 seconds, and a guard that is cut off blocks nothing."""
-    start = time.perf_counter()
+    start = children_cpu_seconds()
     decision, _ = guard_decision("rm " + "a/" * 30_000 + " /etc/zz", str(tmp_path), cwd=tmp_path)
     assert decision == "deny"
-    assert time.perf_counter() - start < 3
+    assert children_cpu_seconds() - start < 2
 
 
 def test_thousands_of_targets_stop_early() -> None:

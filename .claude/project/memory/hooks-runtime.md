@@ -105,15 +105,9 @@ The directory guard must turn a captured word into the path the SHELL or the int
 
 The test suite stayed green for months because it started the guard from the repo folder, which is OUTSIDE the test sandbox: a wrongly resolved word was denied there by accident. The bug showed only when the suite ran from a checkout under `/tmp`, an allowed folder. So every deny case now also runs with the current folder set to the work folder. Do the same for a new deny case.
 
-Inline `open()` is judged by its mode: no mode or a plain read mode is allowed, anything else counts as a write. Every target of `rm`, `rmdir` and `tee` is checked. Since #98 `splitCommands` skips heredoc bodies and reads what follows, and the script of `sh -c` or `eval` is read as a command line of its own.
+Inline `open()` is judged by its mode: no mode or a plain read mode is allowed, anything else counts as a write. Every target of `rm`, `rmdir` and `tee` is checked.
 
-Since #99 a `cd`, `pushd` or `popd` earlier in the line moves the relative targets after it; a subshell keeps its `cd` to itself. The starting folder still counts, because a `cd` can fail. What runs elsewhere is judged by its real program, never by the text patterns: in another folder every relative word looks forbidden, so `npm install a b` or a commit message with `rm` in it would be denied.
-
-A shell started after the `cd` counts as moved too. `cd -P link/..` goes up from where the link leads. When a later `cd` may not take effect (missing folder, pipe, `&`, after `&&` or `||`), the forbidden one of the two folders counts.
-
-In a test, `../x` from `tmp_path` proves nothing on Linux: pytest folders are under `/tmp`, which is always allowed. Use the `linked_work` fixture.
-
-Not covered: a folder named by a variable, other shell variables, a script fed to a shell through a heredoc, and code run from files. The guard is a best-effort second layer.
+How a command line is split, and what follows a `cd`, is in the atom on #99 and #103.
 
 
 ^ATOM-BVNN-R2E4 [desc: "the directory guard resolves links on both sides before it allows a write: a link in the work folder that leads out, a missing file behind a link, and rm of a link itself (#98)", keywords: guard_allows_a_write_through_a_symlink symlink_in_the_work_folder_leads_out_of_the_sandbox symlink_escape_directory_guard realpathSync_fails_on_a_dangling_link rm_of_a_symlink_is_denied write_to_a_linked_folder_is_blocked second_rm_target_inside_sh_-c_not_checked rm_after_a_heredoc_not_checked directory_guard_hook_timeout guard_too_slow_on_a_long_path PreToolUse_hook_cut_off_after_3_seconds isAllowedPath_realPathOf_placeOf redirect_through_a_link_allowed_by_the_guard, ocd: 2027-01-02, lmd: 2027-01-02]
@@ -126,6 +120,25 @@ Facts that decide the code:
 - `rm link` removes the link, so only its own place counts (`placeOf`). `rm link/` and `rm link/*` act behind it.
 - The work folder itself may be a link. The agent's message and state folders are checked with `placeOf`, so swapping one for a link opens nothing.
 - Time is part of the security: the hook has 3 seconds, and a guard that is cut off blocks nothing. A path of 32,500 made-up folders took 36 seconds in the first version. The walk now stops at the first missing name, because nothing below it can be a link. Time every new loop with a 65,000-character command.
+
+
+^ATOM-JACJ-V2TD [desc: "the directory guard reads targets from the words of each command: what follows cp or mv does not hide them, cd moves them, heredoc scripts are read, variables are unknown (#99, #103)", keywords: cp_to_an_outside_path_allowed_when_another_line_follows guard_misses_a_multi-line_command guard_denies_chmod_because_of_the_next_line cd_then_relative_write_allowed false_denial_python_open_variable sys.argv_read_as_a_file_name heredoc_script_not_checked_by_the_guard splitCommands_checkCommandWords_changedFiles npm_install_denied_by_the_directory_guard awk_comparison_denied_as_a_redirect cd_in_a_pipe_or_background, ocd: 2027-01-02, lmd: 2027-01-02]
+`checkCommandWords` in `scripts/directory-guard.cjs` takes targets from the real words of each command. The older patterns over the whole text stay only as a fallback for a command behind another, such as `timeout 5 cp a b`. They took the last word of the text for the target, so until #103 `cp a /etc/zz` was allowed when a next line, a comment or `2>&1` followed.
+
+- The script of `sh -c` or `eval`, and a heredoc fed to a shell, are command lines of their own (#98, #102). A heredoc fed to python, node, ruby or perl is read as inline code.
+- A `cd`, `pushd` or `popd` moves the relative targets after it; a subshell keeps its own (#99). The starting folder counts too, because a `cd` can fail.
+- A later `cd` right before or after a pipe or `&`, or that ends an `&&` or `||` chain, may not take effect: the forbidden folder then counts. Not seen: `cd /tmp && ls &`, `{ cd /tmp; } | cat`, `false && cd /tmp && ls`, and a `cd` in an `if` that does not run.
+- A bare name in code (`open(p, "w")`, `sys.argv[1]`) and a word that starts with `$` are unknown, not files. Judging them as files denied 14 of 420 real commands.
+
+Not covered: values of variables, code run from files, a heredoc that reaches a shell through another program, calls in inline code that `findInlineWrites` does not know (`shutil.copy`, `os.rename`, `subprocess`), and `touch`, `mkdir`, `truncate`, `unlink`, `rsync` and the source of `mv` (#102).
+
+
+^ATOM-X3KF-60WP [desc: "no OS sandbox confines AI Maestro agents in tmux yet (Docker agents are in a container), so the directory guard is the main layer; how to test a guard change against real commands", keywords: is_there_an_OS_sandbox_for_agents launcher_sandbox-exec_profile_not_applied is_the_directory_guard_the_hard_limit can_an_agent_write_outside_its_work_folder defense_in_depth_claim_is_wrong how_to_test_the_directory_guard compare_old_and_new_guard_on_real_commands false_positives_of_the_guard guard_test_passes_on_macOS_and_fails_on_Linux tmp_path_is_always_allowed, ocd: 2027-01-02, lmd: 2027-01-02]
+For an agent that runs in tmux, the directory guard is the main thing that keeps it in its folder. An agent made by the Docker route of ai-maestro is in a container that mounts its work folder. The guard's header used to present an OS sandbox of the launcher as the hard limit. Checked 2027-01-02 in the ai-maestro source (85eae86b4): `lib/agent-sandbox-profile.ts` builds a macOS profile, but nothing applies it when an agent starts (card TRDD-O0RHX7K6, blocked), and it denies listed places instead of allowing only the work folder. Check again before relying on it.
+
+To test a guard change, also run the old and the new guard over real Bash commands from the local session logs and compare the answers. Cases written by hand missed every one of the false denials that this found.
+
+In a test, `../x` from `tmp_path` proves nothing on Linux: pytest folders are under `/tmp`, which is always allowed. Use the `linked_work` fixture.
 
 ## Governed by
 - [[architecture]] — the functionality hub this component sits under (its `## Applies to`
