@@ -458,11 +458,7 @@ function detectBashWriteTargets(command, agentWorkDir) {
 
   // 5-6c. Writes inside inline code (see findInlineWrites).
   for (const { target, label } of findInlineWrites(cmd)) {
-    if (violations.length >= MAX_VIOLATIONS) break;
-    const resolved = resolveTarget(target);
-    if (!isDevSink(resolved) && !isAllowedPath(resolved, agentWorkDir)) {
-      violations.push(`${resolved} (${label})`);
-    }
+    checkTarget(target, agentWorkDir, violations, label);
   }
 
   // 7. install/rsync: install [-m...] source dest, rsync ... dest
@@ -484,15 +480,20 @@ function detectBashWriteTargets(command, agentWorkDir) {
   checkMatches(rmRegex, cmd, 1, agentWorkDir, violations, 'rm/rmdir target');
 
   // 10b. rm, rmdir and tee take several targets, and #2/#10 see only the first.
-  //      Only at the start of a command, so that prose and `docker run --rm` stay out.
-  const multiTargetRegex = /(?:^|[;|&(\n]|\b(?:sudo|do|then|else|exec|command|time)\b)[ \t]*(rm|rmdir|tee)[ \t]([^;|&<>()\n]*)/g;
-  for (const m of cmd.matchAll(multiTargetRegex)) {
-    for (const word of m[2].split(/[ \t]/)) {
-      if (violations.length >= MAX_VIOLATIONS) break;
-      if (!word || word.startsWith('-')) continue;
-      const resolved = resolveTarget(word);
-      const entry = `${resolved} (${m[1]} target)`;
-      if (!isDevSink(resolved) && !isAllowedPath(resolved, agentWorkDir) && !violations.includes(entry)) violations.push(entry);
+  //      awk programs can hold `;` and `|`, where the scan of the dequoted text stops.
+  //      Both need the real commands and words, so that quoted prose stays out.
+  for (const [name, ...args] of splitCommands(command)) {
+    const program = path.basename(name);
+    if (/^(?:rm|rmdir|tee)$/.test(program)) {
+      for (const word of args) {
+        if (!word.startsWith('-')) checkTarget(word, agentWorkDir, violations, `${program} target`);
+      }
+    } else if (/^[gmn]?awk$/.test(program)) {
+      for (const code of args) {
+        for (const m of code.matchAll(/>>?\s*(?:"([^"]+)"|([^\s;|&<>"]+))/g)) {
+          checkTarget(m[1] || m[2], agentWorkDir, violations, 'awk program redirect');
+        }
+      }
     }
   }
 
@@ -654,7 +655,8 @@ function findInlineWrites(command) {
     'perl inline write'
   );
 
-  // awk: every `>` or `>>` target in the program, which ends at a shell separator.
+  // awk inside another program's string, such as sh -c. Direct awk commands are
+  // read word by word in detectBashWriteTargets.
   for (const program of cmd.matchAll(/\b[gmn]?awk\b[^;|&]*/g)) {
     for (const m of program[0].matchAll(/>>?\s*([^\s;|&<>]+)/g)) {
       found.push({ target: m[1], label: 'awk program redirect' });
@@ -734,37 +736,122 @@ function isDevSink(resolvedPath) {
 }
 
 /**
- * Turn a captured word into the absolute path the shell or interpreter would use.
+ * Turn a word into the absolute path the shell or interpreter would use.
  *
- * path.resolve() alone treats `~/x`, `$HOME/x` and a path that still has an inner
- * quote from inline code as relative names. From the agent's own folder all of them then
- * look like files INSIDE the sandbox, so the guard allowed them (#96).
+ * path.resolve() alone treats `~/x` and `$HOME/x` as relative names. From the
+ * agent's own folder they then look like files INSIDE the sandbox, so the guard
+ * allowed them (#96).
  *
  * Other variables are not expanded: their value is unknown here, and denying them
  * all would block ordinary scripts.
  */
 function resolveTarget(word) {
-  const inner = word.replace(/^["'`]+/, '').split(/["'`]/)[0];
   const home = os.homedir();
-  const expanded = (inner || word)
+  const expanded = word
     .replace(/^(?:~(?=\/|$)|\$HOME(?![A-Za-z0-9_])|\$\{HOME\})/, () => home)
     .replace(/^~(?=[A-Za-z_])/, () => path.dirname(home) + path.sep); // ~name: another user's home
   return path.resolve(expanded);
 }
 
+/**
+ * Record a violation when `word` names a file outside the sandbox.
+ *
+ * A quote mark left in the word is ambiguous. It can belong to inline code around
+ * the path, or to the file name itself. Both readings are checked and one outside
+ * the sandbox is enough, so a quote can never hide the real target.
+ */
+function checkTarget(word, agentWorkDir, violations, label) {
+  const inner = word.replace(/^["'`]+/, '').split(/["'`]/)[0];
+  for (const reading of new Set([word, inner || word])) {
+    if (violations.length >= MAX_VIOLATIONS) return;
+    const resolved = resolveTarget(reading);
+    // Name the token AND the reason (ai-maestro#123 scope item 4): a caller must
+    // be able to tell "write outside the sandbox" from "the parser thought this
+    // text was a redirect/target".
+    const entry = label ? `${resolved} (${label})` : resolved;
+    // Repeats are dropped first: isAllowedPath reads the disk for an outside path,
+    // and a command can repeat one target thousands of times.
+    if (violations.includes(entry)) return;
+    if (isDevSink(resolved) || isAllowedPath(resolved, agentWorkDir)) continue;
+    violations.push(entry);
+    return;
+  }
+}
+
+/**
+ * Split a command line into its commands, each a list of words without quotes.
+ * Separators and spaces count only where the shell would see them, so quoted text
+ * stays one word. Leading `VAR=x`, `sudo`, `then` and the like are left out, so the
+ * first word is the program.
+ *
+ * Linear. It stops at the line that opens a heredoc: the body is data, and the
+ * scans of the whole text still cover what follows.
+ */
+function splitCommands(command) {
+  const src = command.slice(0, 65536); // same cap + rationale as dequoteCommand
+  const commands = [];
+  let words = [];
+  let word = null; // null | text of the word being read
+  let skipNext = false; // the next word is a redirect target, checked by scanRedirects
+  let heredoc = false;
+  const endWord = () => {
+    if (word === null) return;
+    const isPrefix = words.length === 0 &&
+      /^(?:\w+=.*|-.*|sudo|env|nohup|time|exec|command|if|then|elif|else|while|until|do|[{!])$/s.test(word);
+    if (!skipNext && !isPrefix) words.push(word);
+    skipNext = false;
+    word = null;
+  };
+  const endCommand = () => {
+    endWord();
+    skipNext = false;
+    if (words.length > 0) commands.push(words);
+    words = [];
+  };
+
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (ch === '\\') {
+      i++;
+      if (i < src.length && src[i] !== '\n') word = (word || '') + src[i];
+    } else if (ch === "'") {
+      const close = src.indexOf("'", i + 1);
+      const end = close === -1 ? src.length : close;
+      word = (word || '') + src.slice(i + 1, end);
+      i = end;
+    } else if (ch === '"') {
+      word = word || '';
+      for (i++; i < src.length && src[i] !== '"'; i++) {
+        if (src[i] === '\\' && '"\\$`'.includes(src[i + 1])) i++;
+        word += src[i];
+      }
+    } else if (ch === '#' && word === null) {
+      const eol = src.indexOf('\n', i);
+      i = eol === -1 ? src.length : eol - 1;
+    } else if (ch === ' ' || ch === '\t') {
+      endWord();
+    } else if (ch === '\n') {
+      endCommand();
+      if (heredoc) break;
+    } else if (';|&()'.includes(ch)) {
+      endCommand();
+    } else if (ch === '<' || ch === '>') {
+      endWord();
+      if (src.startsWith('<<<', i)) i += 2;
+      else if (src.startsWith('<<', i)) heredoc = true;
+      skipNext = true;
+    } else {
+      word = (word || '') + ch;
+    }
+  }
+  endCommand();
+  return commands;
+}
+
 function checkMatches(regex, command, group, agentWorkDir, violations, label) {
   let match;
   while (violations.length < MAX_VIOLATIONS && (match = regex.exec(command)) !== null) {
-    const target = match[group];
-    if (target) {
-      const resolved = resolveTarget(target);
-      if (!isDevSink(resolved) && !isAllowedPath(resolved, agentWorkDir)) {
-        // Name the token AND the reason (ai-maestro#123 scope item 4): a
-        // caller must be able to tell "write outside the sandbox" from "the
-        // parser thought this text was a redirect/target".
-        violations.push(label ? `${resolved} (${label})` : resolved);
-      }
-    }
+    if (match[group]) checkTarget(match[group], agentWorkDir, violations, label);
     // Guard against zero-width matches stalling exec() on a global regex.
     if (match.index === regex.lastIndex) regex.lastIndex++;
   }
@@ -786,12 +873,7 @@ function checkMatchesAlt(regex, command, groups, agentWorkDir, violations, label
         break;
       }
     }
-    if (target) {
-      const resolved = resolveTarget(target);
-      if (!isDevSink(resolved) && !isAllowedPath(resolved, agentWorkDir)) {
-        violations.push(label ? `${resolved} (${label})` : resolved);
-      }
-    }
+    if (target) checkTarget(target, agentWorkDir, violations, label);
     if (match.index === regex.lastIndex) regex.lastIndex++;
   }
 }
@@ -873,12 +955,7 @@ function scanRedirects(command, agentWorkDir, violations) {
   }
 
   function pushIfForbidden(target) {
-    if (!target || violations.length >= MAX_VIOLATIONS) return;
-    const resolved = resolveTarget(target);
-    if (isDevSink(resolved)) return;
-    if (!isAllowedPath(resolved, agentWorkDir)) {
-      violations.push(`${resolved} (redirect target)`);
-    }
+    if (target) checkTarget(target, agentWorkDir, violations, 'redirect target');
   }
 
   const heredocQueue = []; // FIFO of pending {tag, stripTabs} awaiting bodies
