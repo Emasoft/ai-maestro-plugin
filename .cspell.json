@@ -209,6 +209,7 @@
     "PYTHONUNBUFFERED",
     "pyyaml",
     "query",
+    "rcfile",
     "read",
     "readlink",
     "realpath",

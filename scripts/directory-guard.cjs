@@ -667,9 +667,19 @@ function checkCommandWords(command, agentWorkDir, violations, depth = 0) {
 function nestedScripts(program, args) {
   if (program === 'eval') return [args.join(' ')];
   if (!/^(?:ba|z|da|k)?sh$/.test(program)) return [];
-  const flag = args.findIndex((arg) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(arg));
-  // All words after the flag: other options and their values can stand before the script.
-  return flag === -1 ? [] : args.slice(flag + 1);
+  // With `-c`, the first word that is not an option is the script. The words after it are
+  // its `$0`, `$1` and so on. Without `-c`, that first word is the name of a file.
+  let hasScript = false;
+  let i = 0;
+  for (; i < args.length && /^[-+]/.test(args[i]); i++) {
+    if (args[i] === '-' || args[i] === '--') {
+      i++; // the options end here
+      break;
+    }
+    if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(args[i])) hasScript = true;
+    if (/^(?:[-+][a-zA-Z]*[oO]|--rcfile|--init-file)$/.test(args[i])) i++; // has a value
+  }
+  return hasScript && i < args.length ? [args[i]] : [];
 }
 
 /** True when the arguments after the path of an open() call only allow reading. */
@@ -873,7 +883,8 @@ function checkTarget(word, agentWorkDir, violations, label, onLinkItself = false
  * stays one word. Leading `VAR=x`, `sudo`, `then` and the like are left out, so the
  * first word is the program.
  *
- * Linear. Heredoc bodies are data and are left out.
+ * Linear. Heredoc bodies are data and are left out. A heredoc that never ends is read
+ * as commands instead, so a tag that is misread here cannot hide the lines after it.
  */
 function splitCommands(command) {
   const src = command.slice(0, 65536); // same cap + rationale as dequoteCommand
@@ -882,6 +893,7 @@ function splitCommands(command) {
   let word = null; // null | text of the word being read
   let skipNext = false; // the next word is a redirect target, checked by scanRedirects
   const heredocs = []; // opened on this line, bodies still to come
+  let bodiesEnd = true; // false after a heredoc that never ends
   let arithmeticEnd = 0; // up to here `<<` is a shift and opens no heredoc
   const endWord = () => {
     if (word === null) return;
@@ -921,7 +933,11 @@ function splitCommands(command) {
       endWord();
     } else if (ch === '\n') {
       endCommand();
-      i = skipHeredocBodies(src, i + 1, heredocs) - 1;
+      if (bodiesEnd && heredocs.length > 0) {
+        const next = skipHeredocBodies(src, i + 1, heredocs);
+        bodiesEnd = heredocs.length === 0;
+        if (bodiesEnd) i = next - 1;
+      }
     } else if (ch === '&' && src[i + 1] === '>') {
       endWord(); // `&>` is a redirect, read at the next character
     } else if (';|&()'.includes(ch)) {
@@ -955,24 +971,24 @@ function splitCommands(command) {
 const endsWord = (ch) => ' \t;|&<>()\n'.includes(ch);
 
 /**
- * Read the tag of a heredoc, starting after `<<`. It can have a `-` in front, and it
- * can be quoted or escaped. `tag` is empty when there is none.
+ * Read the tag of a heredoc, starting after `<<`. It can have a `-` in front. Quotes and
+ * backslashes anywhere in the word are not part of the tag: `E"OF"` ends at `EOF`.
+ * `tag` is empty when there is none.
  */
 function readHeredocTag(src, start) {
   const n = src.length;
   let j = start;
   let tag = '';
+  let quote = null; // null | "'" | '"'
   const stripTabs = src[j] === '-';
   if (stripTabs) j++;
   while (src[j] === ' ' || src[j] === '\t') j++;
-  if (src[j] === '"' || src[j] === "'") {
-    const q = src[j];
-    let k = j + 1;
-    while (k < n && src[k] !== q) { tag += src[k]; k++; }
-    j = k < n ? k + 1 : k;
-  } else {
-    if (src[j] === '\\') j++;
-    while (j < n && !endsWord(src[j])) { tag += src[j]; j++; }
+  for (; j < n && (quote || !endsWord(src[j])); j++) {
+    const ch = src[j];
+    if (ch === quote) quote = null;
+    else if (!quote && (ch === '"' || ch === "'")) quote = ch;
+    else if (ch === '\\' && quote !== "'" && j + 1 < n) tag += src[++j];
+    else tag += ch;
   }
   return { tag, stripTabs, next: j };
 }
