@@ -1,8 +1,8 @@
 ---
 name: hooks-runtime
-description: "directory guard returns allow or abstains / why does the PreToolUse guard emit nothing / permission prompts suppressed by our own hook / is it safe to return allow from our guard / does CORE ship any agents / sub agents do not inherit the memory contract / which hook events could CORE still adopt / how many hook events does Claude Code have / hook drops state after the next event / why did this agent stop / lastError missing / askuserquestion not captured in chat-state / blocked agent looks healthy"
+description: "directory guard returns allow or abstains / why does the PreToolUse guard emit nothing / permission prompts suppressed by our own hook / is it safe to return allow from our guard / does CORE ship any agents / sub agents do not inherit the memory contract / which hook events could CORE still adopt / how many hook events does Claude Code have / hook drops state after the next event / why did this agent stop / lastError missing / askuserquestion not captured in chat-state / blocked agent looks healthy / the directory guard allowed a write to the home folder / rm -rf ~ was not blocked / guard tests fail only in a checkout under /tmp"
 ocd: 2026-08-05
-lmd: 2026-09-04
+lmd: 2027-01-02
 metadata:
   node_type: memory
   type: project
@@ -98,6 +98,15 @@ forever and a stalled agent read as healthy (#59). The invariant: **a GENERIC no
 overwrites a more SPECIFIC classification that is still pending.** That carry-through takes **no
 age bound** — `PostToolUse` is what ends the state, and a blocked agent stays blocked for hours
 (17h observed), so any window would re-drop the question in exactly the case it exists for.
+
+
+^ATOM-9OV3-V7QI [desc: "the directory guard allowed rm -rf ~/Documents and inline python/awk writes from the agent's own folder: ~ and quoted targets resolved as relative; tests run from outside hid it (#96)", keywords: agent_deleted_files_in_the_home_folder_despite_the_guard directory_guard_allows_tilde_path guard_allows_writes_to_HOME python_-c_open_write_not_blocked awk_redirect_inside_program_not_blocked guard_tests_pass_but_the_guard_does_not_block guard_tests_fail_only_in_a_checkout_under_tmp test_bypass_is_denied_fails_with_allow path.resolve_treats_tilde_as_relative deny_test_passes_for_the_wrong_reason which_folder_do_the_guard_tests_run_from inline_code_write_bypass, ocd: 2027-01-02, lmd: 2027-01-02]
+
+The directory guard must turn a captured word into the path the SHELL or the interpreter would use (`resolveTarget` in `scripts/directory-guard.cjs`) before it checks the sandbox. Until #96 it called `path.resolve()` on the raw word. `~/x`, `$HOME/x` and `"/etc/x"` (an inner quote kept from inline code) do not start with `/`, so they resolved under the current folder. An agent normally runs INSIDE its work folder, so `rm -rf ~/Documents` and `python3 -c 'open("/etc/passwd","w")'` were allowed.
+
+The test suite stayed green for months because it started the guard from the repo folder, which is OUTSIDE the test sandbox: a wrongly resolved word was denied there by accident. The bug showed only when the suite ran from a checkout under `/tmp`, an allowed folder. So every deny case now also runs with the current folder set to the work folder. Do the same for a new deny case.
+
+Inline `open()` is judged by its mode: no mode or a plain read mode is allowed, anything else counts as a write. Other shell variables are not expanded, and commands with several targets are only partly covered. The guard is a best-effort second layer.
 
 ## Governed by
 - [[architecture]] — the functionality hub this component sits under (its `## Applies to`

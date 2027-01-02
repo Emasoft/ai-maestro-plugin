@@ -41,6 +41,7 @@ uv run pytest tests/test_cpv_network_resilience.py -q
 | `test_prrd_trdd_pillars.py` | PRRD/TRDD/Kanban pillar scripts in `scripts/prrd-trdd/` — `get-prrd.py`, `prrd-edit.py`, `findprrd.py`, `findtrdd.py`, `kanban.py`, `amama_proposal_approvals.py`, `bootstrap_design.py`, `resolve_pillar_scripts.sh`. Real subprocess invocation against fresh git-backed temp projects. |
 | `test_memory_protocol_components.py` | Memory-protocol surface: the `memory-search` skill, plus a regression guard that CORE ships no rival `memgrep` (crate, installer, or release job) — the janitor owns it, `ai-maestro#106`. |
 | `test_design_files_are_staged.py` | Every script that writes under `design/` also stages the exact file (issue #81), including ignored folders, no git repo and a failed add. |
+| `test_directory_guard_bash.py` | The Bash part of `scripts/directory-guard.cjs`. Every deny case runs twice: from a folder outside the sandbox and from the agent's own folder (issue #96). |
 | `test_security_gates.py` | The gitleaks and bandit gates in `scripts/publish.py`, run with the real scanners. The two tests that need gitleaks are skipped where it is not installed. |
 | `test_cpv_network_resilience.py` | The transient-error classifiers in `scripts/cpv_network_resilience.py`. |
 
