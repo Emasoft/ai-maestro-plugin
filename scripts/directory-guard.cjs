@@ -650,7 +650,7 @@ function scanCommandLine(command, scan) {
  */
 function checkCommandWords(command, startScan, depth = 0) {
   const { violations } = startScan;
-  const { commands, elsewhere, tooManyMoves } = splitCommands(command, startScan.folder);
+  const { commands, elsewhere, tooManyMoves } = splitCommands(command, startScan);
   if (tooManyMoves) {
     violations.push('too many cd commands to check');
     return;
@@ -948,7 +948,7 @@ function checkTarget(word, scan, label, onLinkItself = false) {
  * belong to a group of them. A subshell keeps its `cd` to itself. `tooManyMoves` says that
  * some `cd` was not followed.
  */
-function splitCommands(command, startFolder) {
+function splitCommands(command, { folder: startFolder, agentWorkDir }) {
   const src = command.slice(0, 65536); // same cap + rationale as dequoteCommand
   const commands = [];
   const elsewhere = [];
@@ -987,7 +987,7 @@ function splitCommands(command, startFolder) {
     skipNext = false;
     if (words.length > 0) {
       commands.push({ words, folder: shell.folder, text: src.slice(commandStart, at) });
-      const next = shellAfter(words, shell);
+      const next = shellAfter(words, shell, agentWorkDir);
       if (next !== shell && ++moves > MAX_MOVES) tooManyMoves = true;
       else moveTo(next, at);
     }
@@ -1060,14 +1060,30 @@ function splitCommands(command, startFolder) {
  * The state of the shell after a command: its `folder`, the `previous` one for `cd -`,
  * and the folders that `pushd` keeps for `popd`, newest first.
  */
-function shellAfter([name, ...args], shell) {
+function shellAfter([name, ...args], shell, agentWorkDir) {
   const { folder, previous, pushed } = shell;
   if (name === 'popd' && pushed) return { folder: pushed.folder, previous: folder, pushed: pushed.below };
   if (name !== 'cd' && name !== 'pushd') return shell;
   const word = args.find((arg) => !/^-./.test(arg)) ?? '~';
   const goesBack = word === '-' || word === '$OLDPWD';
-  const next = goesBack ? previous : path.resolve(resolveTarget(word, folder));
+  const target = resolveTarget(word, folder);
+  // `cd link/..` comes back to the folder of the link; `cd -P` goes up from where it leads.
+  const isPhysical = args.some((arg) => /^-[a-zA-Z]*P/.test(arg));
+  const next = goesBack ? previous : isPhysical ? realPathOf(target) : path.resolve(target);
+  // A `cd` to a missing folder fails, unless the same line creates the folder first. Of the
+  // two places the shell can then be in, the forbidden one counts. A variable is unknown.
+  if (!goesBack && !/^[$`]/.test(word) && !isFolder(next) && !isAllowedPath(folder, agentWorkDir)) return shell;
   return { folder: next, previous: folder, pushed: name === 'pushd' ? { folder, below: pushed } : pushed };
+}
+
+/** True when `absPath` is a folder that exists now. */
+function isFolder(absPath) {
+  const fs = require('fs');
+  try {
+    return Boolean(fs.statSync(absPath, { throwIfNoEntry: false })?.isDirectory());
+  } catch {
+    return false; // a shell cannot enter it either
+  }
 }
 
 /** True for a character that ends an unquoted word. */

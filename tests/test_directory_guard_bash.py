@@ -695,7 +695,6 @@ CD_MUST_DENY = [
     ("heredoc_target", "cd /etc && cat <<EOF > zz\nhi\nEOF"),
     ("after_a_heredoc", "cat <<EOF\nhi\nEOF\ncd /etc && rm zz"),
     ("in_a_condition", "if cd /etc; then rm zz; fi"),
-    ("cd_that_fails", "cd nope; rm a ../zz"),
     ("more_cd_than_can_be_followed", "cd a;" * 300 + "rm b"),
 ]
 
@@ -706,11 +705,26 @@ def test_relative_write_after_cd_is_denied(command: str, tmp_path: Path) -> None
     assert guard_decision(command, str(tmp_path), cwd=tmp_path)[0] == "deny"
 
 
+def test_cd_that_fails(linked_work: Path) -> None:
+    """The shell stays where it was, in the work folder or in the folder of an earlier cd."""
+    for command in (
+        "cd nope; rm a ../zz",
+        "cd ../other; cd /tmp/dg-missing; echo a > zz",
+        "cd ../other; cd sub-missing; cd /tmp/dg-missing; rm zz",
+    ):
+        assert guard_decision(command, str(linked_work), cwd=linked_work)[0] == "deny", command
+
+
 def test_cd_through_a_link(linked_work: Path) -> None:
     """A link that leads out is followed for cd too."""
-    for command in ("cd out && echo a > zz", "cd out && echo a > ../zz"):
+    for command in (
+        "cd out && echo a > zz",
+        "cd out && echo a > ../zz",
+        "cd -P deep_out/.. && echo a > zz",
+    ):
         assert guard_decision(command, str(linked_work), cwd=linked_work)[0] == "deny", command
-    assert guard_decision("cd inner && echo a > zz", str(linked_work), cwd=linked_work)[0] == "allow"
+    for command in ("cd inner && echo a > zz", "cd deep_out/.. && echo a > zz"):
+        assert guard_decision(command, str(linked_work), cwd=linked_work)[0] == "allow", command
 
 
 # WORK stands for the work folder.
@@ -746,6 +760,7 @@ CD_MUST_ALLOW = [
 @pytest.mark.parametrize("command", [c[1] for c in CD_MUST_ALLOW], ids=[c[0] for c in CD_MUST_ALLOW])
 def test_ordinary_use_of_cd_is_allowed(command: str, tmp_path: Path) -> None:
     """Reading elsewhere, and writing to a named allowed place from there, is ordinary work."""
+    (tmp_path / "sub").mkdir()
     decision, reason = guard_decision(command.replace("WORK", str(tmp_path)), str(tmp_path), cwd=tmp_path)
     assert decision == "allow", reason
 
