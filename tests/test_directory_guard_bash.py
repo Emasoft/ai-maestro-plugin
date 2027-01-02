@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -50,7 +51,12 @@ def guard_decision(command: str, work_dir: str = WORK, cwd: Path | None = None) 
     in the environment, a JSON decision envelope on stdout. ``cwd`` is the folder
     the agent is in, which decides what a relative path means.
     """
-    event = {"tool_name": "Bash", "tool_input": {"command": command}}
+    return tool_decision("Bash", {"command": command}, work_dir, cwd)
+
+
+def tool_decision(tool: str, tool_input: dict, work_dir: str, cwd: Path | None) -> tuple[str, str]:
+    """Run the guard hook for any tool call; return (decision, reason)."""
+    event = {"tool_name": tool, "tool_input": tool_input}
     env = os.environ.copy()
     env["AGENT_WORK_DIR"] = work_dir
     proc = subprocess.run(
@@ -498,6 +504,163 @@ def test_work_folder_reached_through_a_link(monkeypatch: pytest.MonkeyPatch) -> 
         monkeypatch.setenv("HOME", str(home))
         assert guard_decision("echo x > ~/Code/project/new/file", str(work), cwd=work)[0] == "allow"
         assert guard_decision("echo x > ~/Code/other/file", str(work), cwd=work)[0] == "deny"
+
+
+# ── Issue #98: links inside the work folder, and targets after the first one.
+
+
+@pytest.fixture(scope="module")
+def linked_work() -> Iterator[Path]:
+    """A work folder with links that stay inside it and links that lead out of it."""
+    # Under the real home folder, because every temp folder on Linux is always allowed.
+    with tempfile.TemporaryDirectory(dir=Path.home(), prefix=".dg-test-") as base:
+        work, other = Path(base) / "work", Path(base) / "other"
+        (work / "sub/a/b").mkdir(parents=True)
+        (other / "deep").mkdir(parents=True)
+        (work / "inner").symlink_to("sub")
+        (work / "up").symlink_to("sub/a/b")
+        (work / "out").symlink_to(other)
+        (work / "relative_out").symlink_to("../other")
+        (work / "deepout").symlink_to(other / "deep")
+        (work / "dangling").symlink_to(other / "not-there.txt")
+        (work / "chain").symlink_to("out")
+        (work / "loop").symlink_to("loop")
+        yield work
+
+
+LINKS_MUST_DENY = [
+    ("redirect", "echo a > out/x.txt"),
+    ("redirect_new_folder", "echo a > out/new/x.txt"),
+    ("relative_link", "echo a > relative_out/x.txt"),
+    ("link_to_a_link", "echo a > chain/x.txt"),
+    ("missing_file_behind_a_link", "echo a > dangling"),
+    ("parent_of_a_link", "echo a > deepout/../x"),
+    ("parent_of_a_link_by_name", "echo a > up/../../x"),
+    ("rm_behind_a_link", "rm out/x.txt"),
+    ("rm_link_with_slash", "rm -rf out/"),
+    ("rm_everything_behind_a_link", "rm -rf out/*"),
+    ("cp_into_a_link", "cp a out"),
+    ("tee_follows_a_link", "echo a | tee dangling"),
+    ("inline_code", """python3 -c 'open("out/x","w")'"""),
+]
+
+
+@pytest.mark.parametrize("command", [c[1] for c in LINKS_MUST_DENY], ids=[c[0] for c in LINKS_MUST_DENY])
+def test_link_that_leads_out_is_denied(command: str, linked_work: Path) -> None:
+    """A write lands where the link leads, so that place is checked."""
+    assert guard_decision(command, str(linked_work), cwd=linked_work)[0] == "deny"
+
+
+LINKS_MUST_ALLOW = [
+    ("link_inside", "echo a > inner/x"),
+    ("rm_the_link_itself", "rm out"),
+    ("rm_several_links", "rm -f out dangling loop"),
+    ("read_through_a_link", "cat out/x.txt > a.txt"),
+    ("loop", "echo a > loop/x"),
+]
+
+
+@pytest.mark.parametrize("command", [c[1] for c in LINKS_MUST_ALLOW], ids=[c[0] for c in LINKS_MUST_ALLOW])
+def test_harmless_use_of_a_link_is_allowed(command: str, linked_work: Path) -> None:
+    """Links that stay inside, and removing a link, are ordinary work."""
+    decision, reason = guard_decision(command, str(linked_work), cwd=linked_work)
+    assert decision == "allow", reason
+
+
+@pytest.mark.parametrize(
+    "name,expected",
+    [
+        ("a.txt", "allow"),
+        ("new/folder/a.txt", "allow"),
+        ("inner/a.txt", "allow"),
+        ("out/a.txt", "deny"),
+        ("out/new/a.txt", "deny"),
+        ("dangling", "deny"),
+        ("deepout/../a.txt", "deny"),
+        ("up/../../a.txt", "deny"),
+    ],
+)
+@pytest.mark.parametrize("tool", ["Write", "Edit"])
+def test_file_tools_follow_links(tool: str, name: str, expected: str, linked_work: Path) -> None:
+    """Write and Edit are judged by where the file lands, also when it is not there yet."""
+    call = {"file_path": f"{linked_work}/{name}"}
+    assert tool_decision(tool, call, str(linked_work), linked_work)[0] == expected
+
+
+def test_file_tools_read_a_tilde_as_the_home_folder(linked_work: Path) -> None:
+    """`~/x` is not a file in the work folder."""
+    assert tool_decision("Write", {"file_path": "~/x"}, str(linked_work), linked_work)[0] == "deny"
+
+
+def test_own_state_folder_swapped_for_a_link(linked_work: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An agent cannot open a new place by turning its message folder into a link."""
+    agents = linked_work.parent / "home/.agent-messaging/agents"
+    agents.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(linked_work.parent / "home"))
+    command = "echo a > ~/.agent-messaging/agents/work/x"
+    assert guard_decision(command, str(linked_work), cwd=linked_work)[0] == "allow"
+    (agents / "work").symlink_to(linked_work.parent / "other")
+    assert guard_decision(command, str(linked_work), cwd=linked_work)[0] == "deny"
+
+
+def test_link_in_the_temp_folder_that_leads_out(linked_work: Path) -> None:
+    """The temp folder is allowed, the place behind a link in it is not."""
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="dg-test-") as temp:
+        (Path(temp) / "away").symlink_to(linked_work.parent / "other")
+        assert guard_decision(f"echo a > {temp}/x", str(linked_work), cwd=linked_work)[0] == "allow"
+        assert guard_decision(f"echo a > {temp}/away/x", str(linked_work), cwd=linked_work)[0] == "deny"
+
+
+LATER_TARGETS_MUST_DENY = [
+    ("sh_c", "sh -c 'rm a.txt /etc/zz'"),
+    ("sh_login_flags", "/bin/zsh -lc 'rm a.txt /etc/zz'"),
+    ("option_before_script", 'bash -o pipefail -c "echo a | tee a.txt /etc/zz"'),
+    ("eval", "eval 'rm a.txt /etc/zz'"),
+    ("shell_in_shell", "sh -c \"sh -c 'rm a.txt /etc/zz'\""),
+    ("too_deep", "eval eval eval eval eval eval rm a.txt"),
+    ("after_heredoc", "cat <<EOF > a.txt\nhi\nEOF\nrm a.txt /etc/zz"),
+    ("after_two_heredocs", "cat <<A <<'B'\n1\nA\n2\nB\nrm a.txt /etc/zz"),
+    ("after_tabbed_heredoc", "cat <<-EOF\n\thi\n\tEOF\nrm a.txt /etc/zz"),
+    ("on_the_heredoc_line", "cat <<EOF | tee a.txt /etc/zz\nhi\nEOF"),
+    ("after_a_shift", "echo $((1<<2))\nrm a.txt /etc/zz"),
+    ("after_fd_copy", "rm a.txt 2>&1 /etc/zz"),
+    ("after_both_redirect", "rm a.txt &>/dev/null /etc/zz"),
+]
+
+
+@pytest.mark.parametrize(
+    "command", [c[1] for c in LATER_TARGETS_MUST_DENY], ids=[c[0] for c in LATER_TARGETS_MUST_DENY]
+)
+def test_later_target_is_denied(command: str, tmp_path: Path) -> None:
+    """The second target counts as much as the first, wherever the command stands."""
+    assert guard_decision(command, str(tmp_path), cwd=tmp_path)[0] == "deny"
+
+
+LATER_TARGETS_MUST_ALLOW = [
+    ("sh_c_inside", "sh -c 'rm a.txt b.txt'"),
+    ("prose_in_sh_c", """sh -c "git commit -m 'rm build /etc/obsolete'" """),
+    ("heredoc_body", "cat <<EOF > a.txt\nrm build /etc/obsolete\nEOF\nrm a.txt"),
+    ("heredoc_body_after_two_tags", "cat <<A <<B\nA\nrm build /etc/obsolete\nB\nrm a.txt"),
+    ("script_file", "bash build.sh clean /etc/hosts"),
+    ("fd_copy", "rm a.txt 2>&1 | cat"),
+]
+
+
+@pytest.mark.parametrize(
+    "command", [c[1] for c in LATER_TARGETS_MUST_ALLOW], ids=[c[0] for c in LATER_TARGETS_MUST_ALLOW]
+)
+def test_text_that_only_mentions_rm_is_allowed(command: str, tmp_path: Path) -> None:
+    """Heredoc bodies and quoted messages are data, also inside another shell."""
+    decision, reason = guard_decision(command, str(tmp_path), cwd=tmp_path)
+    assert decision == "allow", reason
+
+
+def test_very_deep_path_is_judged_in_time(tmp_path: Path) -> None:
+    """The hook is cut off after 3 seconds, and a guard that is cut off blocks nothing."""
+    start = time.perf_counter()
+    decision, _ = guard_decision("rm " + "a/" * 30_000 + " /etc/zz", str(tmp_path), cwd=tmp_path)
+    assert decision == "deny"
+    assert time.perf_counter() - start < 3
 
 
 def test_thousands_of_targets_stop_early() -> None:
