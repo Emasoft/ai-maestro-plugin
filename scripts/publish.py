@@ -122,13 +122,11 @@ PRE_PUSH_HOOK_PIN_REL = ".githooks/pre-push.sha256"
 # by every release), and v5.4.0 syncs the spec to Claude Code v2.1.220-224,
 # which is the platform window this repo was aligned to in TRDD-OH3N6OXJ.
 #
-# NEXT BUMP, v5.4.0 -> v5.39.8, is an open pull request (TRDD-G0A2XIWP). Run
-# locally, v5.4.0 stops at its own "integrity manifest mismatch" check before
-# it reads the plugin (claude-plugins-validation#417), so publish cannot pass
-# until the pin moves. v5.39.8 in turn flags four verbatim governance rows
-# (claude-plugins-validation#416), so the bump waits for that fix. All three
-# pins (here, ci.yml, release.yml) move in one commit.
-CPV_REF = "git+https://github.com/Emasoft/claude-plugins-validation@v5.4.0"
+# v5.4.0 -> v5.39.8: run locally, v5.4.0 stops at its own "integrity manifest
+# mismatch" check before it reads the plugin (claude-plugins-validation#417),
+# so publish could not pass. All three pins (here, ci.yml, release.yml) move
+# in one commit.
+CPV_REF = "git+https://github.com/Emasoft/claude-plugins-validation@v5.39.8"
 
 # bandit release used by the security gate, pinned so a new release cannot
 # change the verdict of an unchanged tree.
